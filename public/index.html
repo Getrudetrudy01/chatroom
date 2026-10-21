@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pop-up Chat</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="home">
+  <main class="home-card">
+    <h1>Pop-up Chat</h1>
+    <p class="tagline">Start a room for anything, share the link, and let it vanish when you're done.<br>No accounts, nothing kept.</p>
+
+    <form id="create-form" class="stack">
+      <label>
+        What's the room for?
+        <input id="room-name" type="text" maxlength="60" placeholder="Friday game night" autocomplete="off">
+      </label>
+      <label>
+        Disappears after
+        <select id="room-lifetime">
+          <option value="1">1 hour</option>
+          <option value="3">3 hours</option>
+          <option value="6" selected>6 hours</option>
+          <option value="12">12 hours</option>
+          <option value="24">24 hours</option>
+        </select>
+      </label>
+      <button type="submit">Create room</button>
+      <p id="create-error" class="error" role="alert" hidden></p>
+    </form>
+  </main>
+  <script src="/home.js"></script>
+</body>
+</html>

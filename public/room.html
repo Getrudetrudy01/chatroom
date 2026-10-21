@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pop-up Chat</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="room">
+  <header class="room-header">
+    <div>
+      <h1 id="room-title">Loading…</h1>
+      <p class="muted"><span id="room-countdown"></span> <span id="room-here"></span></p>
+    </div>
+    <button id="copy-link" type="button" class="secondary">Copy invite link</button>
+  </header>
+
+  <div class="room-body">
+    <section class="chat">
+      <button id="jump-new" type="button" class="jump" hidden></button>
+      <ol id="messages" class="messages" aria-live="polite"></ol>
+      <p id="typing" class="typing muted"></p>
+      <form id="composer" class="composer">
+        <input id="message-input" type="text" maxlength="1000" placeholder="Message… (use @name to mention someone)" autocomplete="off" disabled>
+        <button type="submit" disabled>Send</button>
+      </form>
+    </section>
+    <aside class="members">
+      <h2>Here now <span id="member-count"></span></h2>
+      <ul id="member-list"></ul>
+    </aside>
+  </div>
+
+  <div id="name-dialog" class="overlay" hidden>
+    <form id="name-form" class="dialog stack">
+      <h2>Pick a nickname</h2>
+      <p class="muted">No spaces: letters, numbers, dots, dashes or underscores.</p>
+      <input id="name-input" type="text" maxlength="24" autocomplete="off" required>
+      <button type="submit">Join room</button>
+      <p id="name-error" class="error" role="alert" hidden></p>
+    </form>
+  </div>
+
+  <div id="gone" class="overlay" hidden>
+    <div class="dialog stack">
+      <h2 id="gone-title">This room has vanished</h2>
+      <p id="gone-text" class="muted">Pop-up rooms disappear when their time is up, along with every message.</p>
+      <a class="button" href="/">Start a new room</a>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/room.js"></script>
+</body>
+</html>
