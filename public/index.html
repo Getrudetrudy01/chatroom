@@ -4,29 +4,68 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pop-up Chat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Figtree:wght@400..700&family=JetBrains+Mono:wght@500&display=swap">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="home">
-  <main class="home-card">
-    <h1>Pop-up Chat</h1>
-    <p class="tagline">Start a room for anything, share the link, and let it vanish when you're done.<br>No accounts, nothing kept.</p>
+  <header class="brand">
+    <span class="brand-name"><span class="brand-spark" aria-hidden="true"></span>Pop-up Chat</span>
+    <button type="button" class="theme-toggle" aria-label="Switch to dark theme" data-theme-toggle>
+      <svg class="moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </header>
 
-    <form id="create-form" class="stack">
-      <label>
-        What's the room for?
+  <main class="home-grid">
+    <section class="hero">
+      <h1>Chat rooms with a&nbsp;fuse.</h1>
+      <p class="lede">Start a room, share the link, talk. When time runs out, the room and every message in it are gone.</p>
+      <div class="fuse-demo" aria-hidden="true"><span></span></div>
+      <p class="fineprint">No sign-up. Nothing is kept.</p>
+
+      <section id="recent" class="recent" aria-labelledby="recent-title" hidden>
+        <h2 id="recent-title">Your rooms, still burning</h2>
+        <ul id="recent-list"></ul>
+      </section>
+    </section>
+
+    <form id="create-form" class="card stack">
+      <label class="field">
+        <span class="label">Room name</span>
         <input id="room-name" type="text" maxlength="60" placeholder="Friday game night" autocomplete="off">
       </label>
-      <label>
-        Disappears after
-        <select id="room-lifetime">
-          <option value="1">1 hour</option>
-          <option value="3">3 hours</option>
-          <option value="6" selected>6 hours</option>
-          <option value="12">12 hours</option>
-          <option value="24">24 hours</option>
-        </select>
+
+      <fieldset class="field">
+        <legend class="label">Room lasts</legend>
+        <div class="lifetimes">
+          <label class="lifetime"><input type="radio" name="lifetime" value="1"><span style="--len: 0.12">1h</span></label>
+          <label class="lifetime"><input type="radio" name="lifetime" value="3"><span style="--len: 0.25">3h</span></label>
+          <label class="lifetime"><input type="radio" name="lifetime" value="6" checked><span style="--len: 0.42">6h</span></label>
+          <label class="lifetime"><input type="radio" name="lifetime" value="12"><span style="--len: 0.66">12h</span></label>
+          <label class="lifetime"><input type="radio" name="lifetime" value="24"><span style="--len: 1">24h</span></label>
+        </div>
+      </fieldset>
+
+      <fieldset class="field">
+        <legend class="label">Starts</legend>
+        <div class="starts">
+          <label class="lifetime"><input type="radio" name="starts" value="now" checked><span>Now</span></label>
+          <label class="lifetime"><input type="radio" name="starts" value="later"><span>Later</span></label>
+        </div>
+        <input id="opens-at" type="datetime-local" aria-label="Opening date and time" hidden>
+        <span id="opens-hint" class="hint" hidden>The link works right away; people see a countdown until it opens. Up to a week ahead.</span>
+      </fieldset>
+
+      <label class="field">
+        <span class="label">Passcode <span class="optional">optional</span></span>
+        <input id="room-passcode" type="text" maxlength="32" placeholder="Leave empty for an open room" autocomplete="off">
+        <span class="hint">People need it to join. It isn't part of the invite link, so share it separately.</span>
       </label>
-      <button type="submit">Create room</button>
+
+      <button type="submit" class="primary">Create room</button>
       <p id="create-error" class="error" role="alert" hidden></p>
     </form>
   </main>

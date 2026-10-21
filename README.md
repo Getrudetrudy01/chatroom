@@ -1,17 +1,35 @@
 # Pop-up Chat
 
-Start a chat room for anything, share the link, and let it vanish when you're done. No accounts, nothing kept.
+Chat rooms with a fuse. Start a room for anything, share the link, and let it burn out when you're done. No accounts, nothing kept.
 
 ## Features
 
-- **Pop-up rooms:** create a room in one click and pick how long it lives (1–24 hours). When time runs out, the room and every message in it are deleted and everyone is shown a "this room has vanished" screen.
-- **Invite by link:** anyone with the link can join with a nickname. Nicknames are unique within a room.
-- **Live chat:** messages, join/leave notices, a "who's here" list and typing indicators, all in real time.
-- **Catch up without scrolling:** coming back to a room shows a "N new since your last visit" divider. A "jump to latest" button appears when you've scrolled up, and the tab title counts unread messages.
-- **@mentions:** `@name` is highlighted, and messages that mention you get a marker.
-- **Basic protection:** input validation, a per-user message rate limit, and a cap on the number of open rooms.
+**Rooms**
+- **Pop-up rooms:** create a room and pick how long it lives (1–24 hours). A fuse along the top burns down as time runs out. When it does, the room and every message in it are deleted.
+- **Scheduled rooms:** pick a start time up to a week ahead. The link works straight away and shows a countdown until the room opens.
+- **Burn-down warnings:** toasts at 1 hour, 10 minutes and 1 minute left, plus a 🔥 countdown in the tab title near the end.
+- **Add an hour:** anyone can extend the fuse, up to 24 hours from when the room opened.
+- **Passcodes:** optional. The server only stores a hash. The invite link doesn't include it.
+- **Invite by QR code or link.**
+- **Save a copy:** download the chat as a text file before it burns out. The download happens in your browser; the server keeps nothing.
 
-Everything lives in memory, so restarting the server clears all rooms. That's by design for pop-up rooms.
+**Chatting**
+- Live messages, typing indicators, and who's here (people with the tab in the background show as "away").
+- @mentions with autocomplete, replies with quotes, emoji reactions.
+- **Photos:** attach, paste or drag in an image. It's shrunk in the browser before sending and kept in memory only.
+- **Polls** with live results.
+- **Disappearing messages:** an optional timer of 1 minute or 1 hour per message.
+- **Link previews:** title, description and image for the first link in a message.
+- Edit and delete your own messages (press ↑ in an empty box to edit your last one).
+- Change your nickname without leaving.
+- Catch up after being away: a "new since your last visit" divider, an unread count in the tab title, and a ping and desktop notification when you're mentioned or replied to.
+
+**Hosting a room** (whoever created it, from the same browser)
+- Mute or remove people. Removed people can't rejoin under another nickname from the same browser.
+- Delete any message.
+- End the room early for everyone.
+
+**Your rooms:** the home page lists rooms this browser has joined that are still burning. This list is kept only in your browser.
 
 ## Running it
 
@@ -19,22 +37,60 @@ Requires Node.js 18 or newer.
 
 ```bash
 npm install
-npm start          # http://localhost:3000 (set PORT to change)
+npm start          # http://localhost:3000
 npm run dev        # restarts on file changes
 npm test
 ```
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `3000` | Port to listen on |
+| `SNAPSHOT_FILE` | `.data/rooms.json` | Where live rooms are saved during a restart (see below) |
+| `TRUST_PROXY` | off | Set to `1` (or a hop count) behind a load balancer so invite links and QR codes use the public URL |
+
+### Restarts
+
+Rooms live in memory. On a normal shutdown (`SIGTERM` or Ctrl+C) the server writes all live rooms to `SNAPSHOT_FILE`, readable only by its owner. On startup it loads them and **deletes the file straight away**. People's browsers reconnect and rejoin on their own.
+
+What this doesn't cover:
+- **Crashes and `kill -9`:** rooms are lost, because nothing is written ahead of time.
+- **Hosts without a persistent disk:** the snapshot is lost with the container, so mount a volume (the Docker image uses `/data`).
+- **Messages on disk:** they are written to disk for the few seconds of a restart. If that's not acceptable, point `SNAPSHOT_FILE` at a path that can't be written and restarts will simply clear rooms.
+
+## Deploying
+
+The app needs a server that keeps WebSocket connections open, so serverless hosts aren't a good fit. Render, Fly.io and Railway all work. Run a **single instance**, because rooms live in that one process's memory.
+
+With Docker:
+
+```bash
+docker build -t popup-chat .
+docker run -p 3000:3000 -v popup-data:/data -e TRUST_PROXY=1 popup-chat
+```
+
+- **Health check:** `GET /healthz`.
+- **HTTPS:** serve the app over HTTPS. Browsers only allow desktop notifications on secure pages, and the clipboard button needs it on most phones.
+
+## Security notes
+
+- **Link previews** are fetched by the server. To stop the server being used to reach internal services, it refuses loopback, private, link-local and other non-public addresses. It checks every DNS answer and every redirect, and only uses ports 80 and 443. It also caps each fetch at 4 seconds and 512 KB. Preview images are https only and load with `no-referrer`. They load from the linked site, so that site can see the viewer's IP address.
+- **Photos** must be PNG, JPEG, WebP or GIF data URLs of up to about 1.5 MB. Each room keeps at most about 9 MB of photos, dropping the oldest first, and there's an overall cap across all rooms.
+- **Abuse limits:** each person can do 10 things per 10 seconds (messages, reactions, votes and so on), and each connection gets 5 passcode tries.
+- **Host key:** a random secret given only to the room's creator and kept in their browser's storage. Clearing site data means they can no longer moderate or end the room.
 
 ## Project layout
 
 ```
 src/
-  chat.js     Room state: creation, expiry, members, history, input validation
-  server.js   Express routes + Socket.IO events
-  index.js    Entry point
+  chat.js      Room state: rooms, members, history, polls, photos, moderation, snapshots
+  preview.js   Link previews with SSRF protection
+  server.js    Express routes + Socket.IO events
+  index.js     Entry point: startup, snapshot restore, graceful shutdown
 public/
-  index.html, home.js   Create-a-room page
-  room.html, room.js    Chat room page
-  style.css             Styles (light and dark mode)
+  index.html, home.js   Create-a-room page and "your rooms"
+  room.html, room.js    Chat room
+  theme.js              Light/dark toggle
+  style.css             Styles
 test/                   Unit and end-to-end tests (node:test)
 ```
 
@@ -42,22 +98,31 @@ test/                   Unit and end-to-end tests (node:test)
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/rooms` | Create a room. Body: `{ name?, lifetimeHours? }` (1, 3, 6, 12 or 24; default 6) |
+| `POST` | `/api/rooms` | Create a room. Body: `{ name?, lifetimeHours?, passcode?, opensAt? }`. Returns room info plus the `hostKey` |
 | `GET` | `/api/rooms/:id` | Room info, or 404 if it doesn't exist or has expired |
+| `GET` | `/api/rooms/:id/qr.svg` | QR code for the invite link |
 | `GET` | `/r/:id` | The room page |
+| `GET` | `/healthz` | `{ ok, rooms }` |
 
 ### Socket.IO events
 
-| Direction | Event | Payload |
-|---|---|---|
-| client → server | `join` | `{ roomId, name }`, acknowledged with `{ room, you, history, members }` or `{ error }` |
-| client → server | `message` | `{ text }`, acknowledged with `{ ok, id }` or `{ error }` |
-| client → server | `typing` | `true` / `false` |
-| server → client | `message` | `{ id, name, text, time }` |
-| server → client | `system` | `{ text, time }` (joins and leaves) |
-| server → client | `members` | sorted list of nicknames |
-| server → client | `typing` | `{ name, typing }` |
-| server → client | `expired` | the room's time is up |
+Client → server events take an acknowledgement callback, which receives `{ ok, ... }` or `{ error }`.
+
+| Event | Payload |
+|---|---|
+| `join` | `{ roomId, name, passcode?, clientId?, hostKey? }` returns `{ room, you, memberId, host, muted, history, members }` |
+| `message` | `{ text?, image?, replyTo?, ttl? }` (`ttl` is 60 or 3600 seconds) |
+| `edit` / `delete` | `{ id, text }` / `{ id }` |
+| `poll` / `vote` | `{ question, options }` / `{ id, option }` |
+| `react` | `{ messageId, emoji }` |
+| `extend` | adds an hour |
+| `rename` | `{ name }` |
+| `presence` | `{ away }` |
+| `typing` | `true` / `false` |
+| `moderate` | host only: `{ name, action: 'mute' \| 'unmute' \| 'remove' }` |
+| `close` | host only: ends the room |
+
+Server → client: `message`, `edited`, `removed` (`{ ids }`), `poll`, `preview`, `reactions`, `members` (`[{ name, away, muted }]`), `room`, `system`, `typing`, `muted`, `removed-from-room`, `replaced` (opened in another tab), `closed` (`{ by }`) and `expired`.
 
 ## Roadmap
 

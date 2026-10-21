@@ -78,3 +78,29 @@ test('history is capped and message ids increase', () => {
   assert.deepEqual(history.map((m) => m.text), ['m2', 'm3', 'm4']);
   assert.ok(history[0].id < history[2].id);
 });
+
+test('rooms can be extended an hour at a time, up to 24 hours', () => {
+  const state = new ChatState({ now: () => 0 });
+  const room = state.createRoom({ name: 'x', lifetimeHours: 12 });
+  const hour = 60 * 60 * 1000;
+
+  assert.equal(state.extendRoom(room.id).expiresAt, 13 * hour);
+  for (let i = 0; i < 11; i++) state.extendRoom(room.id);
+  assert.equal(room.expiresAt, 24 * hour);
+  assert.equal(state.extendRoom(room.id), null);
+});
+
+test('reactions toggle per person and reject unknown emoji', () => {
+  const state = new ChatState();
+  const room = state.createRoom({ name: 'x', lifetimeHours: 1 });
+  const message = state.addMessage(room.id, { name: 'a', text: 'hi' });
+
+  state.toggleReaction(room.id, message.id, '👍', 'a');
+  state.toggleReaction(room.id, message.id, '👍', 'b');
+  assert.deepEqual(message.reactions, { '👍': ['a', 'b'] });
+  state.toggleReaction(room.id, message.id, '👍', 'a');
+  state.toggleReaction(room.id, message.id, '👍', 'b');
+  assert.deepEqual(message.reactions, {});
+  assert.equal(state.toggleReaction(room.id, message.id, '💩', 'a'), null);
+  assert.equal(state.toggleReaction(room.id, 999, '👍', 'a'), null);
+});

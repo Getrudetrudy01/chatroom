@@ -4,48 +4,216 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pop-up Chat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Figtree:wght@400..700&family=JetBrains+Mono:wght@500&display=swap">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="room">
   <header class="room-header">
-    <div>
+    <a class="home-link" href="/" aria-label="Pop-up Chat home"><span class="brand-spark" aria-hidden="true"></span></a>
+    <div class="room-heading">
       <h1 id="room-title">Loading…</h1>
-      <p class="muted"><span id="room-countdown"></span> <span id="room-here"></span></p>
+      <p class="room-meta"><span id="room-countdown" class="countdown"></span><button id="extend" type="button" class="chip" title="Add an hour to this room" hidden>+1h</button><button id="room-here" type="button" class="here-button" aria-controls="members-panel" hidden></button></p>
     </div>
-    <button id="copy-link" type="button" class="secondary">Copy invite link</button>
+    <button type="button" class="theme-toggle" aria-label="Switch to dark theme" data-theme-toggle>
+      <svg class="moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <button id="invite" type="button" class="secondary" aria-haspopup="dialog" aria-label="Invite people">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      <span class="button-label">Invite</span>
+    </button>
+    <button id="end-room" type="button" class="secondary danger" aria-label="End room" hidden>
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3v9M6.3 7.3a8 8 0 1 0 11.4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span class="button-label">End room</span>
+    </button>
+    <div class="fuse" role="progressbar" aria-label="Time left before the room vanishes" aria-valuemin="0" aria-valuemax="100">
+      <span id="fuse-fill"></span>
+    </div>
   </header>
 
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
   <div class="room-body">
-    <section class="chat">
-      <button id="jump-new" type="button" class="jump" hidden></button>
-      <ol id="messages" class="messages" aria-live="polite"></ol>
-      <p id="typing" class="typing muted"></p>
+    <section class="chat" id="chat">
+      <div class="scroll-wrap">
+        <div class="empty">
+          <p class="empty-title">It's quiet in here.</p>
+          <p>Send the first message, or use Invite to bring people in.</p>
+        </div>
+        <ol id="messages" class="messages" aria-live="polite"></ol>
+        <button id="jump-new" type="button" class="jump" hidden></button>
+        <div class="drop-hint" aria-hidden="true"><p>Drop a photo to share it</p></div>
+      </div>
+      <p id="typing" class="typing" aria-live="polite"></p>
+      <p id="muted-banner" class="muted-banner" hidden>The host has muted you. You can still read along.</p>
+      <div id="context-bar" class="context-bar" hidden>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path id="context-icon" d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <p><span id="context-label">Replying to</span> <strong id="context-name"></strong> <span id="context-text"></span></p>
+        <button id="context-cancel" type="button" class="icon-button" aria-label="Cancel">×</button>
+      </div>
+      <div id="attachment" class="attachment" hidden>
+        <img id="attachment-thumb" alt="">
+        <p>Photo ready to send<span id="attachment-size"></span></p>
+        <button id="attachment-remove" type="button" class="icon-button" aria-label="Remove photo">×</button>
+      </div>
       <form id="composer" class="composer">
-        <input id="message-input" type="text" maxlength="1000" placeholder="Message… (use @name to mention someone)" autocomplete="off" disabled>
-        <button type="submit" disabled>Send</button>
+        <ul id="mention-list" class="mention-list" role="listbox" aria-label="People to mention" hidden></ul>
+        <div class="tools">
+          <button id="attach" type="button" class="tool" aria-label="Share a photo" title="Share a photo" disabled>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="1.6" fill="currentColor"/><path d="m4 17 5-4 4 3 3-2 4 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="new-poll" type="button" class="tool" aria-label="Start a poll" title="Start a poll" disabled>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+          </button>
+          <button id="ttl" type="button" class="tool ttl" aria-label="Disappearing messages: off" title="Disappearing messages" disabled>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 9v4l2.5 2.5M9 2h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            <span id="ttl-label" class="ttl-label"></span>
+          </button>
+          <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        </div>
+        <input id="message-input" type="text" maxlength="1000" placeholder="Message · @name to mention" autocomplete="off" aria-label="Message" role="combobox" aria-autocomplete="list" aria-controls="mention-list" aria-expanded="false" disabled>
+        <button type="submit" class="send" aria-label="Send" disabled>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </form>
     </section>
-    <aside class="members">
-      <h2>Here now <span id="member-count"></span></h2>
+    <aside class="members" id="members-panel" aria-label="People in this room">
+      <div class="members-head">
+        <h2>Here now <span id="member-count" class="count"></span></h2>
+        <button id="members-close" type="button" class="icon-button" aria-label="Close">×</button>
+      </div>
       <ul id="member-list"></ul>
+      <div class="members-foot">
+        <button id="save-copy" type="button" class="link-button">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Save a copy of the chat
+        </button>
+        <p class="hint">Downloads a text file to your device. Nothing is kept on the server.</p>
+      </div>
     </aside>
   </div>
+  <div id="members-backdrop" class="members-backdrop" hidden></div>
 
   <div id="name-dialog" class="overlay" hidden>
     <form id="name-form" class="dialog stack">
-      <h2>Pick a nickname</h2>
-      <p class="muted">No spaces: letters, numbers, dots, dashes or underscores.</p>
-      <input id="name-input" type="text" maxlength="24" autocomplete="off" required>
-      <button type="submit">Join room</button>
+      <div>
+        <p class="eyebrow">You're joining</p>
+        <h2 id="join-room-name" class="dialog-title"></h2>
+      </div>
+      <label class="field">
+        <span class="label">Pick a nickname</span>
+        <input id="name-input" type="text" maxlength="24" autocomplete="off" required>
+        <span class="hint">Letters, numbers, dots, dashes or underscores. No spaces.</span>
+      </label>
+      <label id="passcode-field" class="field" hidden>
+        <span class="label">Passcode</span>
+        <input id="passcode-input" type="password" maxlength="32" autocomplete="off">
+        <span class="hint">Ask whoever invited you.</span>
+      </label>
+      <button type="submit" class="primary">Join room</button>
       <p id="name-error" class="error" role="alert" hidden></p>
     </form>
   </div>
 
+  <div id="waiting-dialog" class="overlay" hidden>
+    <div class="dialog stack waiting" role="dialog" aria-modal="true" aria-labelledby="waiting-title">
+      <div>
+        <p class="eyebrow">Not lit yet</p>
+        <h2 id="waiting-title" class="dialog-title"></h2>
+      </div>
+      <p class="waiting-count"><span id="waiting-countdown"></span></p>
+      <p id="waiting-when" class="muted"></p>
+      <p class="hint">Keep this page open and it will let you in when the room opens.</p>
+      <button id="waiting-invite" type="button" class="secondary">Invite people</button>
+    </div>
+  </div>
+
+  <div id="invite-dialog" class="overlay" hidden>
+    <div class="dialog stack invite" role="dialog" aria-modal="true" aria-labelledby="invite-title">
+      <div class="dialog-head">
+        <div>
+          <p class="eyebrow">Invite people</p>
+          <h2 id="invite-title" class="dialog-title">Scan or share the link</h2>
+        </div>
+        <button type="button" class="icon-button" data-close aria-label="Close">×</button>
+      </div>
+      <img id="invite-qr" class="qr" width="200" height="200" alt="QR code for this room's invite link">
+      <div class="copy-row">
+        <input id="invite-url" type="text" readonly aria-label="Invite link">
+        <button id="copy-link" type="button" class="primary">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span id="copy-label">Copy</span>
+        </button>
+      </div>
+      <p id="invite-locked" class="hint" hidden>This room has a passcode. Share it separately; it isn't in the link.</p>
+    </div>
+  </div>
+
+  <div id="poll-dialog" class="overlay" hidden>
+    <form id="poll-form" class="dialog stack" role="dialog" aria-modal="true" aria-labelledby="poll-title">
+      <div class="dialog-head">
+        <div>
+          <p class="eyebrow">New poll</p>
+          <h2 id="poll-title" class="dialog-title">Ask the room</h2>
+        </div>
+        <button type="button" class="icon-button" data-close aria-label="Close">×</button>
+      </div>
+      <label class="field">
+        <span class="label">Question</span>
+        <input id="poll-question" type="text" maxlength="200" placeholder="Pizza or tacos?" autocomplete="off" required>
+      </label>
+      <fieldset class="field">
+        <legend class="label">Options</legend>
+        <div id="poll-options" class="poll-options"></div>
+        <button id="poll-add-option" type="button" class="link-button">+ Add an option</button>
+      </fieldset>
+      <button type="submit" class="primary">Start poll</button>
+      <p id="poll-error" class="error" role="alert" hidden></p>
+    </form>
+  </div>
+
+  <div id="rename-dialog" class="overlay" hidden>
+    <form id="rename-form" class="dialog stack" role="dialog" aria-modal="true" aria-labelledby="rename-title">
+      <div class="dialog-head">
+        <h2 id="rename-title" class="dialog-title">Change your nickname</h2>
+        <button type="button" class="icon-button" data-close aria-label="Close">×</button>
+      </div>
+      <label class="field">
+        <span class="label">New nickname</span>
+        <input id="rename-input" type="text" maxlength="24" autocomplete="off" required>
+        <span class="hint">Letters, numbers, dots, dashes or underscores. No spaces.</span>
+      </label>
+      <button type="submit" class="primary">Change nickname</button>
+      <p id="rename-error" class="error" role="alert" hidden></p>
+    </form>
+  </div>
+
+  <div id="end-dialog" class="overlay" hidden>
+    <div class="dialog stack" role="alertdialog" aria-modal="true" aria-labelledby="end-title" aria-describedby="end-text">
+      <h2 id="end-title" class="dialog-title">End this room for everyone?</h2>
+      <p id="end-text" class="muted">Everyone is removed and every message is deleted. This can't be undone.</p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close>Keep it going</button>
+        <button id="end-confirm" type="button" class="primary danger">End room</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="lightbox" class="overlay lightbox" hidden>
+    <img id="lightbox-image" alt="">
+    <button type="button" class="icon-button lightbox-close" data-close aria-label="Close">×</button>
+  </div>
+
   <div id="gone" class="overlay" hidden>
     <div class="dialog stack">
-      <h2 id="gone-title">This room has vanished</h2>
+      <div class="ash" aria-hidden="true"></div>
+      <h2 id="gone-title" class="dialog-title">This room has vanished</h2>
       <p id="gone-text" class="muted">Pop-up rooms disappear when their time is up, along with every message.</p>
-      <a class="button" href="/">Start a new room</a>
+      <button id="gone-save" type="button" class="secondary" hidden>Save a copy of the chat</button>
+      <a class="button primary" href="/">Start a new room</a>
     </div>
   </div>
 

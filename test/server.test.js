@@ -7,7 +7,8 @@ const { createChatServer } = require('../src/server');
 const { ChatState } = require('../src/chat');
 
 async function startServer(options) {
-  const server = createChatServer(options);
+  // Link previews are off unless a test brings its own fake fetcher.
+  const server = createChatServer({ previewer: null, ...options });
   await new Promise((resolve) => server.httpServer.listen(0, resolve));
   const url = `http://localhost:${server.httpServer.address().port}`;
   const clients = [];
@@ -70,14 +71,14 @@ test('members chat in real time and see history', async (t) => {
   const alice = await server.client();
   const joined = await emit(alice, 'join', { roomId: room.id, name: 'alice' });
   assert.equal(joined.you, 'alice');
-  assert.deepEqual(joined.members, ['alice']);
+  assert.deepEqual(joined.members, [{ name: 'alice', away: false, muted: false }]);
   assert.deepEqual((await emit(alice, 'message', { text: 'hello' })).ok, true);
 
   const bob = await server.client();
   const aliceSeesJoin = next(alice, 'system');
   const bobJoined = await emit(bob, 'join', { roomId: room.id, name: 'bob' });
   assert.deepEqual(bobJoined.history.map((m) => m.text), ['hello']);
-  assert.deepEqual(bobJoined.members, ['alice', 'bob']);
+  assert.deepEqual(bobJoined.members.map((m) => m.name), ['alice', 'bob']);
   assert.equal((await aliceSeesJoin).text, 'bob joined');
 
   const received = next(alice, 'message');
@@ -127,4 +128,198 @@ test('expired rooms kick everyone out and disappear', async (t) => {
   now += 60 * 60 * 1000;
   await expired;
   assert.equal((await fetch(`${server.url}/api/rooms/${room.id}`)).status, 404);
+});
+
+test('members can add time and react, and everyone sees it', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url, { lifetimeHours: 1 });
+  const alice = await server.client();
+  const bob = await server.client();
+  await emit(alice, 'join', { roomId: room.id, name: 'alice' });
+  await emit(bob, 'join', { roomId: room.id, name: 'bob' });
+
+  const updated = next(bob, 'room');
+  assert.equal((await emit(alice, 'extend')).ok, true);
+  assert.equal((await updated).expiresAt, room.expiresAt + 60 * 60 * 1000);
+
+  const { id } = await emit(alice, 'message', { text: 'hello' });
+  const reacted = next(alice, 'reactions');
+  assert.equal((await emit(bob, 'react', { messageId: id, emoji: '🎉' })).ok, true);
+  assert.deepEqual(await reacted, { id, reactions: { '🎉': ['bob'] } });
+});
+
+test('passcode rooms only let in people with the passcode, and the host', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  assert.equal((await createRoom(server.url, { passcode: 'abc' })).status, 400);
+  const { body: room } = await createRoom(server.url, { passcode: 'open sesame' });
+  assert.equal(room.locked, true);
+  assert.equal(typeof room.hostKey, 'string');
+
+  const guest = await server.client();
+  const denied = await emit(guest, 'join', { roomId: room.id, name: 'guest' });
+  assert.equal(denied.needsPasscode, true);
+  assert.match((await emit(guest, 'join', { roomId: room.id, name: 'guest', passcode: 'nope' })).error, /not right/);
+  assert.equal((await emit(guest, 'join', { roomId: room.id, name: 'guest', passcode: ' open sesame ' })).you, 'guest');
+
+  const host = await server.client();
+  const joined = await emit(host, 'join', { roomId: room.id, name: 'host', hostKey: room.hostKey });
+  assert.equal(joined.host, true);
+});
+
+test('only the host can end a room, and everyone is told', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url);
+  const host = await server.client();
+  const guest = await server.client();
+  await emit(host, 'join', { roomId: room.id, name: 'host', hostKey: room.hostKey });
+  assert.equal((await emit(guest, 'join', { roomId: room.id, name: 'guest', hostKey: 'guess' })).host, false);
+
+  assert.match((await emit(guest, 'close')).error, /Only the person/);
+  const closed = next(guest, 'closed');
+  assert.equal((await emit(host, 'close')).ok, true);
+  assert.deepEqual(await closed, { by: 'host' });
+  assert.equal((await fetch(`${server.url}/api/rooms/${room.id}`)).status, 404);
+});
+
+test('replies quote the original message', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url);
+  const socket = await server.client();
+  await emit(socket, 'join', { roomId: room.id, name: 'ana' });
+  const { id } = await emit(socket, 'message', { text: 'Pizza or tacos?' });
+
+  const received = next(socket, 'message');
+  await emit(socket, 'message', { text: 'Tacos', replyTo: id });
+  assert.deepEqual((await received).replyTo, { id, name: 'ana', text: 'Pizza or tacos?' });
+
+  const qr = await fetch(`${server.url}/api/rooms/${room.id}/qr.svg`);
+  assert.equal(qr.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+  assert.match(await qr.text(), /<svg/);
+});
+
+test('a refreshed tab takes back its own nickname, strangers cannot', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url);
+  const oldTab = await server.client();
+  await emit(oldTab, 'join', { roomId: room.id, name: 'kim', clientId: 'browser-1' });
+
+  const stranger = await server.client();
+  assert.match((await emit(stranger, 'join', { roomId: room.id, name: 'kim', clientId: 'browser-2' })).error, /already here/);
+
+  const replaced = next(oldTab, 'replaced');
+  const newTab = await server.client();
+  const joined = await emit(newTab, 'join', { roomId: room.id, name: 'kim', clientId: 'browser-1' });
+  assert.equal(joined.you, 'kim');
+  await replaced;
+  assert.deepEqual(server.state.members(room.id), ['kim']);
+});
+
+test('scheduled rooms refuse joins until they open', async (t) => {
+  let now = Date.now();
+  const server = await startServer({ state: new ChatState({ now: () => now }) });
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url, { opensAt: now + 60 * 60 * 1000 });
+  assert.equal(room.opensAt, now + 60 * 60 * 1000);
+  assert.equal((await createRoom(server.url, { opensAt: now + 30 * 24 * 60 * 60 * 1000 })).status, 400);
+
+  const socket = await server.client();
+  assert.equal((await emit(socket, 'join', { roomId: room.id, name: 'early' })).notOpen, true);
+  now += 60 * 60 * 1000;
+  assert.equal((await emit(socket, 'join', { roomId: room.id, name: 'early' })).you, 'early');
+});
+
+test('the host can mute and remove people; removed people stay out', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url);
+  const host = await server.client();
+  const troll = await server.client();
+  await emit(host, 'join', { roomId: room.id, name: 'host', hostKey: room.hostKey });
+  await emit(troll, 'join', { roomId: room.id, name: 'troll', clientId: 'troll-browser' });
+
+  assert.match((await emit(troll, 'moderate', { name: 'host', action: 'mute' })).error, /Only the host/);
+  const told = next(troll, 'muted');
+  assert.equal((await emit(host, 'moderate', { name: 'troll', action: 'mute' })).ok, true);
+  assert.deepEqual(await told, { muted: true });
+  assert.match((await emit(troll, 'message', { text: 'spam' })).error, /muted/);
+
+  const removed = next(troll, 'removed-from-room');
+  assert.equal((await emit(host, 'moderate', { name: 'troll', action: 'remove' })).ok, true);
+  await removed;
+  const again = await server.client();
+  assert.match((await emit(again, 'join', { roomId: room.id, name: 'new-name', clientId: 'troll-browser' })).error, /removed you/);
+  assert.deepEqual(server.state.members(room.id), ['host']);
+});
+
+test('people can rename, edit, delete, vote and go away', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url);
+  const ana = await server.client();
+  const bo = await server.client();
+  await emit(ana, 'join', { roomId: room.id, name: 'ana', clientId: 'a' });
+  const boJoined = await emit(bo, 'join', { roomId: room.id, name: 'bo', clientId: 'b' });
+  assert.equal(typeof boJoined.memberId, 'string');
+
+  const { id } = await emit(ana, 'message', { text: 'helo' });
+  assert.match((await emit(bo, 'edit', { id, text: 'hacked' })).error, /own messages/);
+  const edited = next(bo, 'edited');
+  await emit(ana, 'edit', { id, text: 'hello' });
+  assert.equal((await edited).text, 'hello');
+
+  const removed = next(bo, 'removed');
+  assert.equal((await emit(ana, 'delete', { id })).ok, true);
+  assert.deepEqual(await removed, { ids: [id] });
+
+  assert.match((await emit(ana, 'poll', { question: 'Q', options: ['one'] })).error, /2-6/);
+  const { id: pollId } = await emit(ana, 'poll', { question: 'Pizza or tacos?', options: ['Pizza', 'Tacos'] });
+  const voted = next(ana, 'poll');
+  await emit(bo, 'vote', { id: pollId, option: 1 });
+  assert.deepEqual((await voted).poll.options[1].votes, ['bo']);
+
+  const renamed = next(ana, 'system');
+  assert.equal((await emit(bo, 'rename', { name: 'bob' })).you, 'bob');
+  assert.equal((await renamed).text, 'bo is now bob');
+
+  const presence = next(ana, 'members');
+  bo.emit('presence', { away: true });
+  assert.deepEqual((await presence).find((m) => m.name === 'bob'), { name: 'bob', away: true, muted: false });
+});
+
+test('images and disappearing messages go out to the room', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url);
+  const socket = await server.client();
+  await emit(socket, 'join', { roomId: room.id, name: 'pic' });
+
+  assert.match((await emit(socket, 'message', { image: 'data:text/html;base64,AAAA' })).error, /PNG, JPEG/);
+  const received = next(socket, 'message');
+  const image = `data:image/jpeg;base64,${'B'.repeat(500)}`;
+  await emit(socket, 'message', { image, ttl: 60 });
+  const message = await received;
+  assert.equal(message.image, image);
+  assert.ok(message.expiresAt - message.time === 60_000);
+  assert.match((await emit(socket, 'message', { text: 'x', ttl: 5 })).error, /1 minute or 1 hour/);
+});
+
+test('links get a preview pushed after the message', async (t) => {
+  const server = await startServer({
+    previewer: async (url) => ({ url, title: 'Example', description: '', site: 'example.com', image: null }),
+  });
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url);
+  const socket = await server.client();
+  await emit(socket, 'join', { roomId: room.id, name: 'linker' });
+  const preview = next(socket, 'preview');
+  const { id } = await emit(socket, 'message', { text: 'look https://example.com/a' });
+  assert.deepEqual(await preview, { id, preview: { url: 'https://example.com/a', title: 'Example', description: '', site: 'example.com', image: null } });
+
+  const health = await (await fetch(`${server.url}/healthz`)).json();
+  assert.equal(health.ok, true);
 });
