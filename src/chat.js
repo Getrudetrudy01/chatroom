@@ -146,13 +146,19 @@ function personKeys(name, clientId) {
  * touches disk is a snapshot taken during a graceful restart (see snapshot()).
  */
 class ChatState {
-  constructor({ historyLimit = HISTORY_LIMIT, maxRooms = MAX_ROOMS, now = Date.now } = {}) {
+  constructor({
+    historyLimit = HISTORY_LIMIT,
+    maxRooms = MAX_ROOMS,
+    imageBudget = TOTAL_IMAGE_BUDGET,
+    now = Date.now,
+  } = {}) {
     this.historyLimit = historyLimit;
     this.maxRooms = maxRooms;
     this.now = now;
     this.rooms = new Map();
     this.nextMessageId = 1;
     this.imageBytes = 0;
+    this.imageBudget = imageBudget;
   }
 
   createRoom({ name, lifetimeHours, passcode = '', opensAt = null }) {
@@ -408,7 +414,7 @@ class ChatState {
 
   /** Whether an image of `length` characters fits the overall memory budget. */
   canStoreImage(length) {
-    return this.imageBytes + length <= TOTAL_IMAGE_BUDGET;
+    return this.imageBytes + length <= this.imageBudget;
   }
 
   forgetImage(room, message) {

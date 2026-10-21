@@ -46,6 +46,7 @@ npm test
 |---|---|---|
 | `PORT` | `3000` | Port to listen on |
 | `SNAPSHOT_FILE` | `.data/rooms.json` | Where live rooms are saved during a restart (see below) |
+| `IMAGE_BUDGET_MB` | `200` | Memory set aside for photos across all rooms |
 | `TRUST_PROXY` | off | Set to `1` (or a hop count) behind a load balancer so invite links and QR codes use the public URL |
 
 ### Restarts
@@ -60,6 +61,17 @@ What this doesn't cover:
 ## Deploying
 
 The app needs a server that keeps WebSocket connections open, so serverless hosts aren't a good fit. Render, Fly.io and Railway all work. Run a **single instance**, because rooms live in that one process's memory.
+
+### Fly.io (live at https://ambergris-snow-4558.fly.dev)
+
+[fly.toml](fly.toml) runs one 512 MB machine in Frankfurt with a 1 GB encrypted volume at `/data`. The machine stops when idle and starts on the next visit; rooms are saved to the volume on the way down. Scheduled volume backups are turned off so messages never linger in backups.
+
+```bash
+fly deploy --remote-only --depot=false   # --depot=false: the default builder's TLS fails on this network
+fly logs
+```
+
+### Docker
 
 With Docker:
 

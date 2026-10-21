@@ -9,6 +9,8 @@ const port = Number(process.env.PORT) || 3000;
 // Where live rooms are parked while the server restarts. Point this at a
 // persistent disk when deploying, or restarts will still clear every room.
 const snapshotFile = process.env.SNAPSHOT_FILE || path.join(__dirname, '..', '.data', 'rooms.json');
+// Photos are held in memory, so cap them to fit the machine (in MB).
+const imageBudgetMb = Number(process.env.IMAGE_BUDGET_MB) || 200;
 const trustProxy = process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY : false;
 
 /** Loads rooms saved by the last graceful shutdown, then deletes the file. */
@@ -37,7 +39,7 @@ function saveRooms(state) {
   console.log(`Saved ${state.rooms.size} room${state.rooms.size === 1 ? '' : 's'} for the restart`);
 }
 
-const state = new ChatState();
+const state = new ChatState({ imageBudget: imageBudgetMb * 1_000_000 });
 restoreRooms(state);
 const server = createChatServer({ state, trustProxy });
 
