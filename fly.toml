@@ -1,9 +1,9 @@
-# fly.toml app configuration file generated for ambergris-snow-4558 on 2026-10-21T11:07:55Z
+# fly.toml app configuration file for popup-chat-getrude
 #
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 #
 
-app = 'ambergris-snow-4558'
+app = 'popup-chat-getrude'
 primary_region = 'fra'
 kill_signal = 'SIGINT'
 kill_timeout = '10s'

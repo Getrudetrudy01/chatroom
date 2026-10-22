@@ -323,3 +323,21 @@ test('links get a preview pushed after the message', async (t) => {
   const health = await (await fetch(`${server.url}/healthz`)).json();
   assert.equal(health.ok, true);
 });
+
+test('demo rooms come pre-filled, greet visitors, and are rate limited', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  const res = await fetch(`${server.url}/api/demo`, { method: 'POST' });
+  assert.equal(res.status, 201);
+  const room = await res.json();
+  assert.ok(room.expiresAt - Date.now() < 45 * 60 * 1000, 'fuse is part-burned');
+
+  const socket = await server.client();
+  const welcome = next(socket, 'message');
+  const joined = await emit(socket, 'join', { roomId: room.id, name: 'visitor' });
+  assert.ok(joined.history.some((m) => m.poll));
+  assert.match((await welcome).text, /Welcome @visitor/);
+
+  for (let i = 0; i < 5; i++) await fetch(`${server.url}/api/demo`, { method: 'POST' });
+  assert.equal((await fetch(`${server.url}/api/demo`, { method: 'POST' })).status, 429);
+});

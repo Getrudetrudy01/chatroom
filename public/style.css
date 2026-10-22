@@ -191,6 +191,21 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 
 .lede { margin-top: 22px; max-width: 34ch; font-size: 1.1rem; color: var(--slate); }
+.hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 26px; }
+.hero-actions .hint { max-width: 22ch; }
+#demo-error { margin-top: 10px; }
+
+.demo-button {
+  padding: 11px 18px;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+}
+.demo-button svg { transition: transform 0.15s; }
+.demo-button:hover:not(:disabled) { background: var(--ink); color: var(--on-ink); }
+.demo-button:hover:not(:disabled) svg { transform: translateX(3px); }
+
 .fineprint { margin-top: 14px; font-family: var(--mono); font-size: 0.78rem; color: var(--slate); text-transform: uppercase; letter-spacing: 0.06em; }
 
 /* A fuse that burns slowly while the page is open. */

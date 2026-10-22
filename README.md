@@ -2,9 +2,21 @@
 
 Chat rooms with a fuse. Start a room for anything, share the link, and let it burn out when you're done. No accounts, nothing kept.
 
+**[Try it live →](https://popup-chat-getrude.fly.dev)** Click **Try a demo room** to land in a conversation that's already going.
+
+![The last seconds of a room: the fuse burns out while people chat, then the room vanishes](docs/fuse.gif)
+
+| | |
+|---|---|
+| ![Home page: "Chat rooms with a fuse."](docs/home.png) | ![A room with a reply, a poll, a disappearing message and a welcome](docs/room.png) |
+| ![The same room in dark mode](docs/room-dark.png) | <img src="docs/mobile.png" alt="The room on a phone" width="260"> |
+
+**Under the hood:** Node.js, Express and Socket.IO with plain HTML, CSS and JavaScript (no framework). No database: rooms live in memory and survive restarts through a snapshot that is deleted as soon as it's loaded. Link previews are protected against server-side request forgery. 35 automated tests.
+
 ## Features
 
 **Rooms**
+- **Demo room:** one click opens a room already mid-conversation, with a poll, reactions and a welcome message, so a solo visitor can see everything. Limited to 6 per visitor per hour.
 - **Pop-up rooms:** create a room and pick how long it lives (1–24 hours). A fuse along the top burns down as time runs out. When it does, the room and every message in it are deleted.
 - **Scheduled rooms:** pick a start time up to a week ahead. The link works straight away and shows a countdown until the room opens.
 - **Burn-down warnings:** toasts at 1 hour, 10 minutes and 1 minute left, plus a 🔥 countdown in the tab title near the end.
@@ -62,7 +74,7 @@ What this doesn't cover:
 
 The app needs a server that keeps WebSocket connections open, so serverless hosts aren't a good fit. Render, Fly.io and Railway all work. Run a **single instance**, because rooms live in that one process's memory.
 
-### Fly.io (live at https://ambergris-snow-4558.fly.dev)
+### Fly.io (live at https://popup-chat-getrude.fly.dev)
 
 [fly.toml](fly.toml) runs one 512 MB machine in Frankfurt with a 1 GB encrypted volume at `/data`. The machine stops when idle and starts on the next visit; rooms are saved to the volume on the way down. Scheduled volume backups are turned off so messages never linger in backups.
 
@@ -94,6 +106,7 @@ docker run -p 3000:3000 -v popup-data:/data -e TRUST_PROXY=1 popup-chat
 
 ```
 src/
+  demo.js      The pre-filled demo room
   chat.js      Room state: rooms, members, history, polls, photos, moderation, snapshots
   preview.js   Link previews with SSRF protection
   server.js    Express routes + Socket.IO events
@@ -110,6 +123,7 @@ test/                   Unit and end-to-end tests (node:test)
 
 | Method | Path | Description |
 |---|---|---|
+| `POST` | `/api/demo` | Create a pre-filled demo room (6 per visitor per hour) |
 | `POST` | `/api/rooms` | Create a room. Body: `{ name?, lifetimeHours?, passcode?, opensAt? }`. Returns room info plus the `hostKey` |
 | `GET` | `/api/rooms/:id` | Room info, or 404 if it doesn't exist or has expired |
 | `GET` | `/api/rooms/:id/qr.svg` | QR code for the invite link |

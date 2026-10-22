@@ -85,6 +85,26 @@ form.addEventListener('submit', async (event) => {
   }
 });
 
+/* ---------- Demo room ---------- */
+
+const demoButton = document.getElementById('try-demo');
+const demoError = document.getElementById('demo-error');
+
+demoButton.addEventListener('click', async () => {
+  demoError.hidden = true;
+  demoButton.disabled = true;
+  try {
+    const res = await fetch('/api/demo', { method: 'POST' });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || 'Could not open a demo room.');
+    window.location.href = `/r/${body.id}`;
+  } catch (err) {
+    demoError.textContent = err.message;
+    demoError.hidden = false;
+    demoButton.disabled = false;
+  }
+});
+
 /* ---------- Your rooms (kept only in this browser) ---------- */
 
 function recentRooms() {

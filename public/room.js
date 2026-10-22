@@ -437,7 +437,8 @@ function updateComposer() {
   const enabled = Boolean(me) && !muted && !closing;
   for (const control of [els.input, els.sendButton, els.attach, els.newPoll, els.ttl]) control.disabled = !enabled;
   els.mutedBanner.hidden = !muted || closing;
-  els.input.placeholder = muted ? 'The host has muted you' : 'Message · @name to mention';
+  const narrow = window.matchMedia('(max-width: 480px)').matches;
+  els.input.placeholder = muted ? 'The host has muted you' : narrow ? 'Message' : 'Message · @name to mention';
 }
 
 function setMuted(value) {

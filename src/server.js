@@ -21,12 +21,14 @@ const {
   sanitizeTtl,
 } = require('./chat');
 const { createPreviewer, findUrl } = require('./preview');
+const { DEMO_HOST, createDemoRoom, demoWelcome } = require('./demo');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const RATE_LIMIT_COUNT = 10;
 const RATE_LIMIT_WINDOW_MS = 10 * 1000;
 const MAX_PASSCODE_ATTEMPTS = 5;
 const MAX_SOCKET_PAYLOAD = 3_000_000; // room for one image
+const DEMO_LIMIT = { count: 6, windowMs: 60 * 60 * 1000 }; // demo rooms per visitor
 
 /**
  * Builds the HTTP + Socket.IO server. Call `listen` on the returned
@@ -44,6 +46,21 @@ function createChatServer({
   const app = express();
   if (trustProxy) app.set('trust proxy', trustProxy);
   app.use(express.json({ limit: '4kb' }));
+
+  // Demo rooms are cheap to make, so cap them per visitor address.
+  const demoRequests = new Map();
+  app.post('/api/demo', (req, res) => {
+    const now = Date.now();
+    const recent = (demoRequests.get(req.ip) ?? []).filter((t) => now - t < DEMO_LIMIT.windowMs);
+    if (recent.length >= DEMO_LIMIT.count) {
+      return res.status(429).json({ error: 'You have opened a lot of demo rooms. Try one of them, or start your own room.' });
+    }
+    const room = createDemoRoom(state);
+    if (!room) return res.status(503).json({ error: 'Too many open rooms right now. Try again later.' });
+    demoRequests.set(req.ip, [...recent, now]);
+    if (demoRequests.size > 10_000) demoRequests.delete(demoRequests.keys().next().value);
+    res.status(201).json(roomInfo(room));
+  });
 
   app.get('/healthz', (_req, res) => res.json({ ok: true, rooms: state.rooms.size }));
 
@@ -178,6 +195,16 @@ function createChatServer({
       });
       if (!holder) socket.to(roomId).emit('system', { text: `${member.name} joined`, time: Date.now() });
       broadcastMembers(roomId);
+      // Greet the first visitor to a demo room; later ones see it in the history.
+      if (room.demo && !room.welcomed && !holder) {
+        room.welcomed = true;
+        const visitor = member.name;
+        setTimeout(() => {
+          if (!state.getRoom(room.id)) return;
+          const hello = state.addMessage(room.id, { name: DEMO_HOST, memberId: `demo-${DEMO_HOST}`, text: demoWelcome(visitor) });
+          io.to(room.id).emit('message', hello);
+        }, 1500).unref();
+      }
     });
 
     socket.on('message', (payload, ack) => {
