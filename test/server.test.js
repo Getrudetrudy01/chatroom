@@ -434,3 +434,34 @@ test('behind a proxy, passcode limits apply to each visitor, not the proxy', asy
   const friend = await visitor('198.51.100.9');
   assert.equal((await emit(friend, 'join', { roomId: room.id, name: 'friend', passcode: 'open sesame' })).you, 'friend');
 });
+
+test('with a CDN client-address header, limits follow it on every route', async (t) => {
+  // Like Render: pages come through 3 proxies but WebSockets through 1, so a
+  // hop count can't be right for both. Cloudflare's header can be.
+  const server = await startServer({
+    trustProxy: 3,
+    clientIpHeader: 'CF-Connecting-IP',
+    limits: { passcode: { count: 1, windowMs: 15 * 60 * 1000 }, rooms: { count: 1, windowMs: 60 * 60 * 1000 } },
+  });
+  t.after(server.stop);
+  const asVisitor = (ip, forged) => ({ 'CF-Connecting-IP': ip, 'X-Forwarded-For': `${forged}, ${ip}` });
+
+  const make = (headers) => fetch(`${server.url}/api/rooms`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ passcode: 'open sesame' }),
+  });
+  const first = await make(asVisitor('203.0.113.7', '192.0.2.1'));
+  assert.equal(first.status, 201);
+  const room = await first.json();
+  assert.equal((await make(asVisitor('203.0.113.7', '192.0.2.2'))).status, 429, 'a forged X-Forwarded-For does not reset the room limit');
+  assert.equal((await make(asVisitor('198.51.100.9', '192.0.2.3'))).status, 201, 'another visitor has their own room limit');
+
+  const socketFor = (headers) => {
+    const socket = connectClient(server.url, { transports: ['websocket'], forceNew: true, extraHeaders: headers });
+    t.after(() => socket.close());
+    return new Promise((resolve) => socket.on('connect', () => resolve(socket)));
+  };
+  const guess = (socket) => emit(socket, 'join', { roomId: room.id, name: 'g', passcode: 'wrong' });
+  assert.match((await guess(await socketFor(asVisitor('203.0.113.7', '192.0.2.4')))).error, /not right/);
+  assert.match((await guess(await socketFor(asVisitor('203.0.113.7', '192.0.2.5')))).error, /Too many/, 'a forged X-Forwarded-For does not reset passcode guesses');
+  assert.match((await guess(await socketFor(asVisitor('198.51.100.9', '192.0.2.6')))).error, /not right/, 'another visitor has their own guesses');
+});

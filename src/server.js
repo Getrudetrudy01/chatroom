@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('node:http');
+const net = require('node:net');
 const path = require('node:path');
 const express = require('express');
 const proxyaddr = require('proxy-addr');
@@ -53,12 +54,16 @@ function waitFor(ms) {
  *
  * `previewer(url)` resolves to link-preview data or null; pass `null` to
  * turn previews off. `trustProxy` is for running behind a load balancer.
+ * `clientIpHeader` names a header a CDN sets to the visitor's address (such as
+ * Cloudflare's cf-connecting-ip). Rate limits then use it on every route. Only
+ * set it when the CDN overwrites that header, or visitors could forge it.
  */
 function createChatServer({
   state = new ChatState(),
   sweepIntervalMs = 15 * 1000,
   previewer = createPreviewer(),
   trustProxy = false,
+  clientIpHeader = null,
   limits = {},
 } = {}) {
   const app = express();
@@ -71,17 +76,26 @@ function createChatServer({
   const roomLimit = createLimiter(limit.rooms);
   const passcodeLimit = createLimiter(limit.passcode);
 
-  /** The visitor's address for a socket, honouring `trustProxy` the same way Express does for req.ip. */
-  const socketIp = (socket) => proxyaddr(socket.request, app.get('trust proxy fn'));
+  // Visitor addresses for rate limits. A CDN's client-address header wins when
+  // configured, because proxy chains can differ between page requests and
+  // WebSocket connections. Otherwise honour `trustProxy` as Express does.
+  const ipHeader = clientIpHeader ? clientIpHeader.toLowerCase() : null;
+  const fromHeader = (request) => {
+    const value = ipHeader && request.headers[ipHeader];
+    return typeof value === 'string' && net.isIP(value.trim()) ? value.trim() : null;
+  };
+  const requestIp = (req) => fromHeader(req) ?? req.ip;
+  const socketIp = (socket) => fromHeader(socket.request) ?? proxyaddr(socket.request, app.get('trust proxy fn'));
 
   // Demo rooms are cheap to make, so cap them per visitor address.
   app.post('/api/demo', (req, res) => {
-    if (!demoLimit.allowed(req.ip)) {
+    const ip = requestIp(req);
+    if (!demoLimit.allowed(ip)) {
       return res.status(429).json({ error: 'You have opened a lot of demo rooms. Try one of them, or start your own room.' });
     }
     const room = createDemoRoom(state);
     if (!room) return res.status(503).json({ error: 'Too many open rooms right now. Try again later.' });
-    demoLimit.hit(req.ip);
+    demoLimit.hit(ip);
     res.status(201).json(roomInfo(room));
   });
 
@@ -101,7 +115,7 @@ function createChatServer({
     seenAs,
   });
   if (showProxyChain) {
-    app.get('/debug/proxy-chain', (req, res) => res.json(proxyChain(req, req.ip)));
+    app.get('/debug/proxy-chain', (req, res) => res.json(proxyChain(req, requestIp(req))));
   }
 
   app.post('/api/rooms', (req, res) => {
@@ -116,8 +130,9 @@ function createChatServer({
       return res.status(400).json({ error: `Lifetime must be one of ${LIFETIME_HOURS.join(', ')} hours.` });
     }
     // Rooms are capped overall, so one visitor mustn't be able to take them all.
-    if (!roomLimit.hit(req.ip)) {
-      const wait = roomLimit.retryAfter(req.ip);
+    const ip = requestIp(req);
+    if (!roomLimit.hit(ip)) {
+      const wait = roomLimit.retryAfter(ip);
       res.set('Retry-After', String(Math.ceil(wait / 1000)));
       return res.status(429).json({ error: `You've started a lot of rooms. Try again in ${waitFor(wait)}.` });
     }

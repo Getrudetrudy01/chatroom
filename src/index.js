@@ -12,6 +12,8 @@ const snapshotFile = process.env.SNAPSHOT_FILE || path.join(__dirname, '..', '.d
 // Photos are held in memory, so cap them to fit the machine (in MB).
 const imageBudgetMb = Number(process.env.IMAGE_BUDGET_MB) || 200;
 const trustProxy = process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY : false;
+// A header the CDN in front sets to the visitor's address, e.g. cf-connecting-ip.
+const clientIpHeader = process.env.CLIENT_IP_HEADER || null;
 
 /** Loads rooms saved by the last graceful shutdown, then deletes the file. */
 function restoreRooms(state) {
@@ -41,7 +43,7 @@ function saveRooms(state) {
 
 const state = new ChatState({ imageBudget: imageBudgetMb * 1_000_000 });
 restoreRooms(state);
-const server = createChatServer({ state, trustProxy });
+const server = createChatServer({ state, trustProxy, clientIpHeader });
 
 server.httpServer.listen(port, () => {
   console.log(`Chatroom running at http://localhost:${port}`);

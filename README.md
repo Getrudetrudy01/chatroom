@@ -11,7 +11,7 @@ Chat rooms with a fuse. Start a room for anything, share the link, and let it bu
 | ![Home page: "Chat rooms with a fuse."](docs/home.png) | ![A room with a reply, a poll, a disappearing message and a welcome](docs/room.png) |
 | ![The same room in dark mode](docs/room-dark.png) | <img src="docs/mobile.png" alt="The room on a phone" width="260"> |
 
-**Under the hood:** Node.js, Express and Socket.IO with plain HTML, CSS and JavaScript (no framework). No database: rooms live in memory and survive restarts through a snapshot that is deleted as soon as it's loaded. Link previews are protected against server-side request forgery. 40 automated tests.
+**Under the hood:** Node.js, Express and Socket.IO with plain HTML, CSS and JavaScript (no framework). No database: rooms live in memory and survive restarts through a snapshot that is deleted as soon as it's loaded. Link previews are protected against server-side request forgery. 41 automated tests.
 
 ## Features
 
@@ -60,6 +60,8 @@ npm test
 | `SNAPSHOT_FILE` | `.data/rooms.json` | Where live rooms are saved during a restart (see below) |
 | `IMAGE_BUDGET_MB` | `200` | Memory set aside for photos across all rooms |
 | `TRUST_PROXY` | off | Set to `1` (or a hop count) behind a load balancer so invite links and QR codes use the public URL |
+| `CLIENT_IP_HEADER` | off | A header your CDN sets to the visitor's address (e.g. `cf-connecting-ip`). Rate limits use it on every route. Only set it if the CDN overwrites that header, or visitors could forge it |
+| `SHOW_PROXY_CHAIN` | off | Set to `1` to see what the app receives from proxies, at `/debug/proxy-chain` and the `debug:proxy-chain` socket event. Turn it off afterwards |
 
 ### Restarts
 
@@ -80,7 +82,8 @@ The app needs a server that keeps WebSocket connections open, so serverless host
 
 What the free plan means for rooms:
 - **Sleep clears rooms.** The service sleeps after 15 minutes without traffic and takes about a minute to wake. There's no persistent disk on the free plan, so rooms (and the restart snapshot) don't survive a sleep, a restart or a redeploy.
-- **Behind Render's proxy**, set `TRUST_PROXY` to the number of proxies Render adds, or every visitor looks like the same address and shares one set of rate limits. To find it, set `SHOW_PROXY_CHAIN=1`, open `/debug/proxy-chain`, count the addresses Render added, then set `TRUST_PROXY` and remove `SHOW_PROXY_CHAIN`.
+- **Visitor addresses:** rate limits need each visitor's real address. On Render, page requests come through three proxies (Cloudflare, a load balancer and a local proxy) but WebSocket connections through one, so no single `TRUST_PROXY` count fits both. The Blueprint sets `TRUST_PROXY=3` (for https invite links) and `CLIENT_IP_HEADER=cf-connecting-ip`, which Cloudflare sets on every route and won't let visitors set themselves.
+- **Env var changes in render.yaml** may not apply to an existing service on their own. Set them under the service's **Environment** tab, or run a manual Blueprint sync.
 
 ### Fly.io
 
@@ -107,7 +110,7 @@ docker run -p 3000:3000 -v popup-data:/data -e TRUST_PROXY=1 popup-chat
 
 - **Link previews** are fetched by the server. To stop the server being used to reach internal services, it refuses loopback, private, link-local and other non-public addresses. It checks every DNS answer and every redirect, and only uses ports 80 and 443. It also caps each fetch at 4 seconds and 512 KB. Preview images are https only and load with `no-referrer`. They load from the linked site, so that site can see the viewer's IP address.
 - **Photos** must be PNG, JPEG, WebP or GIF data URLs of up to about 1.5 MB. Each room keeps at most about 9 MB of photos, dropping the oldest first, and there's an overall cap across all rooms.
-- **Abuse limits:** each person can do 10 things per 10 seconds (messages, reactions, votes and so on). Each visitor can start 10 rooms an hour and gets 5 wrong passcodes per room every 15 minutes (reconnecting doesn't reset this). Typing signals and away/back updates are throttled too. Limits are per visitor address, so set `TRUST_PROXY` correctly behind a load balancer.
+- **Abuse limits:** each person can do 10 things per 10 seconds (messages, reactions, votes and so on). Each visitor can start 10 rooms an hour and gets 5 wrong passcodes per room every 15 minutes (reconnecting doesn't reset this). Typing signals and away/back updates are throttled too. Limits are per visitor address, so set `TRUST_PROXY` (or `CLIENT_IP_HEADER`) correctly behind a load balancer or CDN.
 - **Host key:** a random secret given only to the room's creator and kept in their browser's storage. Clearing site data means they can no longer moderate or end the room.
 
 ## Project layout

@@ -16,7 +16,12 @@ services:
       # Photos are held in memory; keep them well inside the 512 MB instance.
       - key: IMAGE_BUDGET_MB
         value: "120"
-      # Requests reach the app through Cloudflare, a Render load balancer and a
-      # local proxy (measured with SHOW_PROXY_CHAIN=1), so the visitor is 3 hops back.
+      # Page requests reach the app through Cloudflare, a Render load balancer and
+      # a local proxy, so 3 hops (this makes invite links and QR codes use https).
       - key: TRUST_PROXY
         value: "3"
+      # WebSocket connections take a shorter route, so no single hop count fits
+      # both. Cloudflare sets this header to the visitor and refuses requests
+      # that try to set it themselves (measured with SHOW_PROXY_CHAIN=1).
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
