@@ -16,7 +16,7 @@ services:
       # Photos are held in memory; keep them well inside the 512 MB instance.
       - key: IMAGE_BUDGET_MB
         value: "120"
-      # Temporary: shows /debug/proxy-chain so TRUST_PROXY can be set correctly.
-      # Remove once TRUST_PROXY is set.
-      - key: SHOW_PROXY_CHAIN
-        value: "1"
+      # Requests reach the app through Cloudflare, a Render load balancer and a
+      # local proxy (measured with SHOW_PROXY_CHAIN=1), so the visitor is 3 hops back.
+      - key: TRUST_PROXY
+        value: "3"
