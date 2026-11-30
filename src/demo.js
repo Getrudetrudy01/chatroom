@@ -33,10 +33,10 @@ function createDemoRoom(state) {
   say(HOST, 4, { text: 'Door code is 4821. This message vanishes in an hour.', ttl: 3600 });
 
   for (const [name, emoji] of [['jonah', '🎉'], ['leila', '🎉'], ['leila', '👍']]) {
-    state.toggleReaction(room.id, catan.id, emoji, name);
+    state.toggleReaction(room.id, catan.id, emoji, `demo-${name}`);
   }
   for (const [name, option] of [[HOST, 0], ['leila', 0], ['jonah', 1]]) {
-    state.vote(room.id, poll.id, option, name);
+    state.vote(room.id, poll.id, option, `demo-${name}`);
   }
   return room;
 }

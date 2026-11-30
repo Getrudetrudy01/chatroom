@@ -181,6 +181,7 @@ class ChatState {
       passcodeHash: passcode ? hash(passcode) : null,
       members: new Map(),
       memberIds: new Map(),
+      people: new Map(), // memberId -> latest nickname, for naming reactions and votes
       muted: new Set(),
       banned: new Set(),
       history: [],
@@ -267,18 +268,48 @@ class ChatState {
   }
 
   /**
-   * Toggles `name`'s reaction on a message. Returns the updated message,
-   * or null when the message or emoji is not valid.
+   * Toggles a person's reaction on a message. People are identified by
+   * memberId, so a new nickname can't react twice and a reused nickname
+   * doesn't inherit someone else's reactions. Returns the updated message,
+   * or null when the message, emoji or person is not valid.
    */
-  toggleReaction(roomId, messageId, emoji, name) {
-    if (!REACTIONS.includes(emoji)) return null;
+  toggleReaction(roomId, messageId, emoji, memberId) {
+    if (!REACTIONS.includes(emoji) || !memberId) return null;
     const message = this.findMessage(roomId, messageId);
     if (!message) return null;
-    const names = message.reactions[emoji] ?? [];
-    const next = names.includes(name) ? names.filter((n) => n !== name) : [...names, name];
+    const ids = message.reactions[emoji] ?? [];
+    const next = ids.includes(memberId) ? ids.filter((id) => id !== memberId) : [...ids, memberId];
     if (next.length) message.reactions[emoji] = next;
     else delete message.reactions[emoji];
     return message;
+  }
+
+  /** The name to show for a memberId: their current or last-used nickname. */
+  nameOf(roomId, memberId) {
+    return this.rooms.get(roomId)?.people.get(memberId) ?? 'someone';
+  }
+
+  /** Reactions as sent to browsers: { emoji: [{ id, name }] }. */
+  reactionsView(roomId, message) {
+    return Object.fromEntries(Object.entries(message.reactions).map(
+      ([emoji, ids]) => [emoji, ids.map((id) => ({ id, name: this.nameOf(roomId, id) }))],
+    ));
+  }
+
+  /** A poll as sent to browsers, with each vote as { id, name }. */
+  pollView(roomId, message) {
+    const { question, options } = message.poll;
+    return {
+      question,
+      options: options.map((o) => ({ text: o.text, votes: o.votes.map((id) => ({ id, name: this.nameOf(roomId, id) })) })),
+    };
+  }
+
+  /** A message as sent to browsers, with reactions and votes named. */
+  messageView(roomId, message) {
+    const view = { ...message, reactions: this.reactionsView(roomId, message) };
+    if (message.poll) view.poll = this.pollView(roomId, message);
+    return view;
   }
 
   /** Finds who holds a nickname (ignoring case): { socketId, clientId } or null. */
@@ -315,6 +346,7 @@ class ChatState {
     }
     const member = { name, clientId, memberId, away: false };
     room.members.set(socketId, member);
+    room.people.set(memberId, name);
     return member;
   }
 
@@ -344,9 +376,9 @@ class ChatState {
   }
 
   /**
-   * Changes a member's nickname. Their reactions and votes follow them.
-   * Returns { from, touched } with the ids of messages whose reactions or
-   * votes changed, or { error }.
+   * Changes a member's nickname. Reactions and votes are stored by memberId,
+   * so they follow automatically. Returns { from, touched } with the ids of
+   * messages whose reactions or votes now show the new name, or { error }.
    */
   rename(roomId, socketId, newName) {
     const room = this.rooms.get(roomId);
@@ -359,20 +391,13 @@ class ChatState {
     const from = member.name;
     if (this.isMuted(roomId, member)) room.muted.add(`name:${newName.toLowerCase()}`);
     member.name = newName;
+    room.people.set(member.memberId, newName);
 
-    const touched = [];
-    for (const message of room.history) {
-      let changed = false;
-      for (const names of Object.values(message.reactions)) {
-        const i = names.indexOf(from);
-        if (i !== -1) { names[i] = newName; changed = true; }
-      }
-      for (const option of message.poll?.options ?? []) {
-        const i = option.votes.indexOf(from);
-        if (i !== -1) { option.votes[i] = newName; changed = true; }
-      }
-      if (changed) touched.push(message.id);
-    }
+    const id = member.memberId;
+    const touched = room.history
+      .filter((m) => Object.values(m.reactions).some((ids) => ids.includes(id))
+        || m.poll?.options.some((o) => o.votes.includes(id)))
+      .map((m) => m.id);
     return { from, touched };
   }
 
@@ -407,9 +432,10 @@ class ChatState {
     return Boolean(room) && personKeys(name, clientId).some((key) => room.banned.has(key));
   }
 
+  /** The room's messages as sent to browsers. */
   history(roomId) {
     const room = this.rooms.get(roomId);
-    return room ? [...room.history] : [];
+    return room ? room.history.map((m) => this.messageView(roomId, m)) : [];
   }
 
   /** Whether an image of `length` characters fits the overall memory budget. */
@@ -434,6 +460,7 @@ class ChatState {
     if (!room) return null;
     const time = this.now();
     const message = { id: this.nextMessageId++, name, by: memberId, text, time, reactions: {} };
+    if (memberId) room.people.set(memberId, name);
     // Keep a snapshot of the original so the quote survives history trimming.
     const original = replyTo ? room.history.find((m) => m.id === replyTo) : null;
     if (original) message.replyTo = { id: original.id, name: original.name, text: excerptOf(original) };
@@ -481,14 +508,17 @@ class ChatState {
     return true;
   }
 
-  /** Votes for one option; voting for your current choice takes the vote back. */
-  vote(roomId, messageId, optionIndex, name) {
+  /**
+   * Votes for one option as `memberId`; voting for your current choice takes
+   * the vote back. One vote per person, whatever nickname they use.
+   */
+  vote(roomId, messageId, optionIndex, memberId) {
     const message = this.findMessage(roomId, messageId);
     const options = message?.poll?.options;
-    if (!options || !Number.isInteger(optionIndex) || !options[optionIndex]) return null;
-    const already = options[optionIndex].votes.includes(name);
-    for (const option of options) option.votes = option.votes.filter((n) => n !== name);
-    if (!already) options[optionIndex].votes.push(name);
+    if (!memberId || !options || !Number.isInteger(optionIndex) || !options[optionIndex]) return null;
+    const already = options[optionIndex].votes.includes(memberId);
+    for (const option of options) option.votes = option.votes.filter((id) => id !== memberId);
+    if (!already) options[optionIndex].votes.push(memberId);
     return message;
   }
 
@@ -505,7 +535,7 @@ class ChatState {
    */
   snapshot() {
     return {
-      version: 1,
+      version: 2,
       savedAt: this.now(),
       nextMessageId: this.nextMessageId,
       rooms: [...this.rooms.values()].map((room) => ({
@@ -513,15 +543,20 @@ class ChatState {
         passcodeHash: room.passcodeHash ? room.passcodeHash.toString('base64') : null,
         members: undefined,
         memberIds: [...room.memberIds],
+        people: [...room.people],
         muted: [...room.muted],
         banned: [...room.banned],
       })),
     };
   }
 
-  /** Loads a snapshot, skipping rooms that expired in the meantime. Returns how many came back. */
+  /**
+   * Loads a snapshot, skipping rooms that expired in the meantime. Returns how
+   * many came back. Version 1 snapshots stored nicknames in reactions and votes;
+   * those become stand-in ids that keep showing the same names.
+   */
   restore(data) {
-    if (data?.version !== 1) return 0;
+    if (data?.version !== 1 && data?.version !== 2) return 0;
     this.nextMessageId = Math.max(this.nextMessageId, data.nextMessageId);
     let restored = 0;
     for (const saved of data.rooms) {
@@ -531,10 +566,12 @@ class ChatState {
         passcodeHash: saved.passcodeHash ? Buffer.from(saved.passcodeHash, 'base64') : null,
         members: new Map(),
         memberIds: new Map(saved.memberIds),
+        people: new Map(saved.people ?? []),
         muted: new Set(saved.muted),
         banned: new Set(saved.banned),
         imageBytes: saved.history.reduce((sum, m) => sum + (m.image?.length ?? 0), 0),
       };
+      if (data.version === 1) upgradeV1Room(room);
       this.imageBytes += room.imageBytes;
       this.rooms.set(room.id, room);
       restored += 1;
@@ -545,6 +582,20 @@ class ChatState {
 
 function maxExpiresAt(room) {
   return room.opensAt + MAX_LIFETIME_HOURS * HOUR;
+}
+
+/** Converts a version 1 room, whose reactions and votes hold nicknames, to memberIds. */
+function upgradeV1Room(room) {
+  const idFor = (name) => {
+    const id = `legacy:${name.toLowerCase()}`;
+    room.people.set(id, name);
+    return id;
+  };
+  for (const message of room.history) {
+    if (message.by) room.people.set(message.by, message.name);
+    for (const [emoji, names] of Object.entries(message.reactions)) message.reactions[emoji] = names.map(idFor);
+    for (const option of message.poll?.options ?? []) option.votes = option.votes.map(idFor);
+  }
 }
 
 /**

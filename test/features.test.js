@@ -101,15 +101,65 @@ test('mutes and removals follow the person across nickname and browser', () => {
 test('renaming carries reactions and votes along', () => {
   const state = new ChatState();
   const room = state.createRoom({ name: 'x', lifetimeHours: 1 });
-  state.join(room.id, 's1', 'ana', 'b1');
+  const ana = state.join(room.id, 's1', 'ana', 'b1');
   const message = state.addMessage(room.id, { name: 'bo', text: 'hi' });
-  state.toggleReaction(room.id, message.id, '👍', 'ana');
+  state.toggleReaction(room.id, message.id, '👍', ana.memberId);
   const { from, touched } = state.rename(room.id, 's1', 'anna');
   assert.equal(from, 'ana');
   assert.deepEqual(touched, [message.id]);
-  assert.deepEqual(message.reactions, { '👍': ['anna'] });
+  assert.deepEqual(state.reactionsView(room.id, message), { '👍': [{ id: ana.memberId, name: 'anna' }] });
   state.join(room.id, 's2', 'bo', 'b2');
   assert.match(state.rename(room.id, 's1', 'BO').error, /already here/);
+});
+
+test('votes and reactions belong to people, not nicknames', () => {
+  const state = new ChatState();
+  const room = state.createRoom({ name: 'x', lifetimeHours: 1 });
+  const poll = state.addMessage(room.id, { name: 'host', poll: { question: 'Q?', options: ['yes', 'no'] } });
+
+  // Someone votes, leaves, and comes back from the same browser under a new name.
+  const sam = state.join(room.id, 's1', 'sam', 'browser-1');
+  state.vote(room.id, poll.id, 0, sam.memberId);
+  state.toggleReaction(room.id, poll.id, '👍', sam.memberId);
+  state.leave(room.id, 's1');
+  const again = state.join(room.id, 's2', 'samuel', 'browser-1');
+  assert.equal(again.memberId, sam.memberId, 'same browser, same person');
+  state.vote(room.id, poll.id, 1, again.memberId);
+  const votes = state.pollView(room.id, poll).options.map((o) => o.votes);
+  assert.deepEqual(votes, [[], [{ id: sam.memberId, name: 'samuel' }]], 'still one vote, under the new name');
+  state.leave(room.id, 's2');
+
+  // A stranger who takes the old nickname doesn't inherit anything.
+  const stranger = state.join(room.id, 's3', 'samuel', 'browser-2');
+  assert.notEqual(stranger.memberId, sam.memberId);
+  assert.deepEqual(state.toggleReaction(room.id, poll.id, '👍', stranger.memberId).reactions['👍'], [sam.memberId, stranger.memberId],
+    "toggling adds the stranger's own reaction instead of removing sam's");
+  state.vote(room.id, poll.id, 1, stranger.memberId);
+  assert.equal(state.pollView(room.id, poll).options[1].votes.length, 2, 'the stranger gets their own vote');
+});
+
+test('a version 1 snapshot keeps its reactions and votes under the same names', () => {
+  const later = new ChatState();
+  const restored = later.restore({
+    version: 1,
+    nextMessageId: 3,
+    rooms: [{
+      id: 'old', name: 'Old', createdAt: Date.now(), opensAt: Date.now(), expiresAt: Date.now() + 60 * 60 * 1000,
+      passcodeHash: null, memberIds: [], muted: [], banned: [],
+      history: [
+        { id: 1, name: 'ana', by: 'm-ana', text: 'hi', time: Date.now(), reactions: { '👍': ['bo', 'ana'] } },
+        { id: 2, name: 'bo', by: 'm-bo', text: '', time: Date.now(), reactions: {}, poll: { question: 'Q?', options: [{ text: 'a', votes: ['ana'] }, { text: 'b', votes: [] }] } },
+      ],
+    }],
+  });
+  assert.equal(restored, 1);
+  const [hi, poll] = later.history('old');
+  assert.deepEqual(hi.reactions['👍'].map((p) => p.name), ['bo', 'ana']);
+  assert.deepEqual(poll.poll.options[0].votes.map((p) => p.name), ['ana']);
+  // Snapshots are now written as version 2 and round-trip.
+  const roundTrip = new ChatState();
+  assert.equal(roundTrip.restore(JSON.parse(JSON.stringify(later.snapshot()))), 1);
+  assert.deepEqual(roundTrip.history('old'), later.history('old'));
 });
 
 test('a snapshot brings rooms back without their members, and skips expired ones', () => {

@@ -137,7 +137,7 @@ test('members can add time and react, and everyone sees it', async (t) => {
   const alice = await server.client();
   const bob = await server.client();
   await emit(alice, 'join', { roomId: room.id, name: 'alice' });
-  await emit(bob, 'join', { roomId: room.id, name: 'bob' });
+  const { memberId: bobId } = await emit(bob, 'join', { roomId: room.id, name: 'bob' });
 
   const updated = next(bob, 'room');
   assert.equal((await emit(alice, 'extend')).ok, true);
@@ -146,7 +146,7 @@ test('members can add time and react, and everyone sees it', async (t) => {
   const { id } = await emit(alice, 'message', { text: 'hello' });
   const reacted = next(alice, 'reactions');
   assert.equal((await emit(bob, 'react', { messageId: id, emoji: '🎉' })).ok, true);
-  assert.deepEqual(await reacted, { id, reactions: { '🎉': ['bob'] } });
+  assert.deepEqual(await reacted, { id, reactions: { '🎉': [{ id: bobId, name: 'bob' }] } });
 });
 
 test('passcode rooms only let in people with the passcode, and the host', async (t) => {
@@ -280,15 +280,26 @@ test('people can rename, edit, delete, vote and go away', async (t) => {
   const { id: pollId } = await emit(ana, 'poll', { question: 'Pizza or tacos?', options: ['Pizza', 'Tacos'] });
   const voted = next(ana, 'poll');
   await emit(bo, 'vote', { id: pollId, option: 1 });
-  assert.deepEqual((await voted).poll.options[1].votes, ['bo']);
+  assert.deepEqual((await voted).poll.options[1].votes, [{ id: boJoined.memberId, name: 'bo' }]);
 
   const renamed = next(ana, 'system');
+  const pollRenamed = next(ana, 'poll');
   assert.equal((await emit(bo, 'rename', { name: 'bob' })).you, 'bob');
   assert.equal((await renamed).text, 'bo is now bob');
+  assert.deepEqual((await pollRenamed).poll.options[1].votes, [{ id: boJoined.memberId, name: 'bob' }], 'the vote shows the new name');
+
+  // Leaving and rejoining under another name doesn't give a second vote.
+  bo.close();
+  const boAgain = await server.client();
+  const rejoined = await emit(boAgain, 'join', { roomId: room.id, name: 'robert', clientId: 'b' });
+  assert.equal(rejoined.memberId, boJoined.memberId);
+  const revoted = next(ana, 'poll');
+  await emit(boAgain, 'vote', { id: pollId, option: 0 });
+  assert.deepEqual((await revoted).poll.options.map((o) => o.votes.map((v) => v.name)), [['robert'], []]);
 
   const presence = next(ana, 'members');
-  bo.emit('presence', { away: true });
-  assert.deepEqual((await presence).find((m) => m.name === 'bob'), { name: 'bob', away: true, muted: false });
+  boAgain.emit('presence', { away: true });
+  assert.deepEqual((await presence).find((m) => m.name === 'robert'), { name: 'robert', away: true, muted: false });
 });
 
 test('images and disappearing messages go out to the room', async (t) => {

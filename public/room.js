@@ -551,21 +551,28 @@ function renderBubble(li, message) {
   }
 }
 
+/** Whether a list of { id, name } people includes you. People are matched by id, not nickname. */
+function includesMe(people) {
+  return Boolean(myMemberId) && people.some((person) => person.id === myMemberId);
+}
+
+const namesOf = (people) => people.map((person) => person.name).join(', ');
+
 function renderPoll(bubble, message) {
   const { question, options } = message.poll;
   const total = options.reduce((sum, o) => sum + o.votes.length, 0);
-  const voted = options.some((o) => o.votes.includes(me));
+  const voted = options.some((o) => includesMe(o.votes));
   const head = el('div', 'poll-head');
   head.append(icon('M5 20V10M12 20V4M19 20v-7'), el('strong', '', question));
   const list = el('div', 'poll-list');
   options.forEach((option, index) => {
-    const chosen = option.votes.includes(me);
+    const chosen = includesMe(option.votes);
     const share = total ? Math.round((option.votes.length / total) * 100) : 0;
     const button = el('button', `poll-option${chosen ? ' chosen' : ''}`);
     button.type = 'button';
     button.dataset.option = index;
     button.style.setProperty('--share', `${share}%`);
-    button.title = option.votes.length ? option.votes.join(', ') : 'No votes yet';
+    button.title = option.votes.length ? namesOf(option.votes) : 'No votes yet';
     button.setAttribute('aria-pressed', String(chosen));
     button.setAttribute('aria-label', `${option.text}: ${option.votes.length} vote${option.votes.length === 1 ? '' : 's'}${chosen ? ', your vote' : ''}`);
     button.append(el('span', 'poll-label', option.text), el('span', 'poll-count', String(option.votes.length)));
@@ -599,12 +606,12 @@ function renderPreview(li, preview) {
 }
 
 function renderReactions(li, reactions = {}) {
-  li.querySelector('.reactions').replaceChildren(...Object.entries(reactions).map(([emoji, names]) => {
-    const chip = el('button', `reaction${names.includes(me) ? ' by-me' : ''}`, `${emoji} ${names.length}`);
+  li.querySelector('.reactions').replaceChildren(...Object.entries(reactions).map(([emoji, people]) => {
+    const chip = el('button', `reaction${includesMe(people) ? ' by-me' : ''}`, `${emoji} ${people.length}`);
     chip.type = 'button';
     chip.dataset.emoji = emoji;
-    chip.title = names.join(', ');
-    chip.setAttribute('aria-label', `${emoji} ${names.length}: ${names.join(', ')}`);
+    chip.title = namesOf(people);
+    chip.setAttribute('aria-label', `${emoji} ${people.length}: ${namesOf(people)}`);
     return chip;
   }));
 }
@@ -843,7 +850,7 @@ function transcript() {
     let body = m.text || '';
     if (m.image || m.imageRemoved) body = `[photo]${body ? ` ${body}` : ''}`;
     if (m.poll) {
-      const results = m.poll.options.map((o) => `\n    - ${o.text}: ${o.votes.length}${o.votes.length ? ` (${o.votes.join(', ')})` : ''}`);
+      const results = m.poll.options.map((o) => `\n    - ${o.text}: ${o.votes.length}${o.votes.length ? ` (${namesOf(o.votes)})` : ''}`);
       body = `Poll: ${m.poll.question}${results.join('')}`;
     }
     lines.push(`[${formatTime(m.time)}] ${m.name}${reply}: ${body}${m.editedAt ? ' (edited)' : ''}`);

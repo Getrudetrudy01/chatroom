@@ -291,7 +291,7 @@ function createChatServer({
         setTimeout(() => {
           if (!state.getRoom(room.id)) return;
           const hello = state.addMessage(room.id, { name: DEMO_HOST, memberId: `demo-${DEMO_HOST}`, text: demoWelcome(visitor) });
-          io.to(room.id).emit('message', hello);
+          io.to(room.id).emit('message', state.messageView(room.id, hello));
         }, 1500).unref();
       }
     });
@@ -317,7 +317,7 @@ function createChatServer({
         ttl,
         replyTo: Number(payload?.replyTo) || undefined,
       });
-      io.to(roomId).emit('message', message);
+      io.to(roomId).emit('message', state.messageView(roomId, message));
       reply({ ok: true, id: message.id });
       attachPreview(roomId, message);
     });
@@ -355,7 +355,7 @@ function createChatServer({
       const poll = sanitizePoll(payload);
       if (!poll) return reply({ error: 'Polls need a question and 2-6 different options.' });
       const message = state.addMessage(roomId, { name: member.name, memberId: member.memberId, poll });
-      io.to(roomId).emit('message', message);
+      io.to(roomId).emit('message', state.messageView(roomId, message));
       reply({ ok: true, id: message.id });
     });
 
@@ -363,9 +363,9 @@ function createChatServer({
       const reply = ackOf(ack);
       const error = blocked();
       if (error) return reply({ error });
-      const message = state.vote(roomId, Number(payload?.id), Number(payload?.option), member.name);
+      const message = state.vote(roomId, Number(payload?.id), Number(payload?.option), member.memberId);
       if (!message) return reply({ error: 'That vote could not be counted.' });
-      io.to(roomId).emit('poll', { id: message.id, poll: message.poll });
+      io.to(roomId).emit('poll', { id: message.id, poll: state.pollView(roomId, message) });
       reply({ ok: true });
     });
 
@@ -436,8 +436,8 @@ function createChatServer({
       io.to(roomId).emit('typing', { name: result.from, typing: false });
       for (const id of result.touched) {
         const message = state.findMessage(roomId, id);
-        io.to(roomId).emit('reactions', { id, reactions: message.reactions });
-        if (message.poll) io.to(roomId).emit('poll', { id, poll: message.poll });
+        io.to(roomId).emit('reactions', { id, reactions: state.reactionsView(roomId, message) });
+        if (message.poll) io.to(roomId).emit('poll', { id, poll: state.pollView(roomId, message) });
       }
       broadcastMembers(roomId);
     });
@@ -451,9 +451,9 @@ function createChatServer({
       const reply = ackOf(ack);
       const error = blocked();
       if (error) return reply({ error });
-      const message = state.toggleReaction(roomId, Number(payload?.messageId), payload?.emoji, member.name);
+      const message = state.toggleReaction(roomId, Number(payload?.messageId), payload?.emoji, member.memberId);
       if (!message) return reply({ error: 'That reaction could not be added.' });
-      io.to(roomId).emit('reactions', { id: message.id, reactions: message.reactions });
+      io.to(roomId).emit('reactions', { id: message.id, reactions: state.reactionsView(roomId, message) });
       reply({ ok: true });
     });
 
