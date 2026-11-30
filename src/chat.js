@@ -14,6 +14,7 @@ const MESSAGE_TTL_SECONDS = [60, 60 * 60];
 const HISTORY_LIMIT = 200;
 const MAX_ROOMS = 500;
 const MAX_MESSAGE_LENGTH = 1000;
+const MAX_MESSAGE_LINES = 30;
 const MAX_ROOM_NAME_LENGTH = 60;
 const PASSCODE_LENGTH = { min: 4, max: 32 };
 const REPLY_EXCERPT_LENGTH = 140;
@@ -83,12 +84,15 @@ function sanitizeOpensAt(raw, now) {
 }
 
 /**
- * Validates and trims a message body. Returns null when invalid.
+ * Validates and trims a message body. Line breaks are kept, but runs of
+ * blank lines shrink to one and a message can have at most MAX_MESSAGE_LINES
+ * lines, so nobody can post a wall of empty space. Returns null when invalid.
  */
 function sanitizeMessage(raw) {
   if (typeof raw !== 'string') return null;
-  const text = raw.trim();
+  const text = raw.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   if (text.length === 0 || text.length > MAX_MESSAGE_LENGTH) return null;
+  if (text.split('\n').length > MAX_MESSAGE_LINES) return null;
   return text;
 }
 

@@ -433,12 +433,33 @@ function forgetRecentRoom() {
 
 /* ---------- Composer state ---------- */
 
+/** Fits the message box to its text, up to the CSS max-height (then it scrolls). */
+function resizeInput() {
+  els.input.style.height = 'auto';
+  els.input.style.height = `${els.input.scrollHeight}px`;
+}
+
+/** Replaces the message box's text and refits it. */
+function setInputText(text) {
+  els.input.value = text;
+  resizeInput();
+}
+
+/**
+ * On touch screens there's no Shift+Enter, so Enter adds a line and the send
+ * button sends. With a keyboard, Enter sends and Shift+Enter adds a line.
+ */
+const enterSends = () => !window.matchMedia('(pointer: coarse)').matches;
+
 function updateComposer() {
   const enabled = Boolean(me) && !muted && !closing;
   for (const control of [els.input, els.sendButton, els.attach, els.newPoll, els.ttl]) control.disabled = !enabled;
   els.mutedBanner.hidden = !muted || closing;
   const narrow = window.matchMedia('(max-width: 480px)').matches;
   els.input.placeholder = muted ? 'The host has muted you' : narrow ? 'Message' : 'Message · @name to mention';
+  $('composer-hint').textContent = enterSends()
+    ? 'Enter sends. Shift+Enter adds a new line.'
+    : 'Use the send button to send. Enter adds a new line.';
 }
 
 function setMuted(value) {
@@ -468,14 +489,14 @@ function setContext(mode, li) {
   els.contextBar.classList.toggle('editing', mode === 'edit');
   els.contextBar.hidden = false;
   if (mode === 'edit') {
-    els.input.value = message.text;
+    setInputText(message.text);
     clearAttachment();
   }
   els.input.focus();
 }
 
 function clearContext() {
-  if (context?.mode === 'edit') els.input.value = '';
+  if (context?.mode === 'edit') setInputText('');
   context = null;
   els.contextBar.hidden = true;
 }
@@ -853,6 +874,8 @@ function transcript() {
       const results = m.poll.options.map((o) => `\n    - ${o.text}: ${o.votes.length}${o.votes.length ? ` (${namesOf(o.votes)})` : ''}`);
       body = `Poll: ${m.poll.question}${results.join('')}`;
     }
+    // Indent the extra lines of a multi-line message so they sit under it.
+    body = body.replace(/\n(?! {4}-)/g, '\n    ');
     lines.push(`[${formatTime(m.time)}] ${m.name}${reply}: ${body}${m.editedAt ? ' (edited)' : ''}`);
   }
   return `${lines.join('\n')}\n`;
@@ -952,7 +975,6 @@ function mentionQuery() {
 function closeMentions() {
   mentionMatches = [];
   els.mentionList.hidden = true;
-  els.input.setAttribute('aria-expanded', 'false');
   els.input.removeAttribute('aria-activedescendant');
 }
 
@@ -974,14 +996,13 @@ function updateMentions() {
     return li;
   }));
   els.mentionList.hidden = false;
-  els.input.setAttribute('aria-expanded', 'true');
   els.input.setAttribute('aria-activedescendant', `mention-${mentionIndex}`);
 }
 
 function pickMention(name) {
   const caret = els.input.selectionStart;
   const before = els.input.value.slice(0, caret).replace(/@[A-Za-z0-9_.-]*$/, `@${name} `);
-  els.input.value = before + els.input.value.slice(caret);
+  setInputText(before + els.input.value.slice(caret));
   els.input.setSelectionRange(before.length, before.length);
   closeMentions();
   els.input.focus();
@@ -1235,6 +1256,7 @@ function stopTyping() {
 }
 
 els.input.addEventListener('input', () => {
+  resizeInput();
   mentionIndex = 0;
   updateMentions();
   if (!els.input.value) return stopTyping();
@@ -1267,7 +1289,7 @@ els.composer.addEventListener('submit', (event) => {
     els.sendButton.disabled = muted || closing;
     if (result?.error) toastError('Not sent', result.error);
   });
-  els.input.value = '';
+  setInputText('');
   clearContext();
   clearAttachment();
   closeMentions();
@@ -1296,6 +1318,17 @@ els.input.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     if (context) clearContext();
     else if (pendingImage) clearAttachment();
+  }
+  // Enter sends (Shift+Enter adds a line). Ctrl/Cmd+Enter always sends, even on
+  // touch screens. Not while an input method is composing, e.g. Japanese or Chinese.
+  if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
+    const send = event.ctrlKey || event.metaKey || (!event.shiftKey && enterSends());
+    if (send) {
+      event.preventDefault();
+      // The send button is disabled while a message is on its way; don't send twice.
+      if (!els.sendButton.disabled) els.composer.requestSubmit();
+      return;
+    }
   }
   // Up arrow in an empty box edits your last message, like most chat apps.
   if (event.key === 'ArrowUp' && !els.input.value && !context) {

@@ -305,7 +305,7 @@ function createChatServer({
       if (payload?.image && !image) return reply({ error: 'Images must be PNG, JPEG, WebP or GIF, up to about 1.5 MB.' });
       if (image && !state.canStoreImage(image.length)) return reply({ error: 'Image space is full right now. Try again later.' });
       const text = payload?.text ? sanitizeMessage(payload.text) : '';
-      if (text === null || (!text && !image)) return reply({ error: 'Messages must be 1-1000 characters.' });
+      if (text === null || (!text && !image)) return reply({ error: 'Messages must be 1-1000 characters and up to 30 lines.' });
       const ttl = sanitizeTtl(payload?.ttl);
       if (ttl === null) return reply({ error: 'Disappearing messages last 1 minute or 1 hour.' });
 
@@ -327,7 +327,7 @@ function createChatServer({
       const error = blocked();
       if (error) return reply({ error });
       const text = payload?.text ? sanitizeMessage(payload.text) : '';
-      if (text === null) return reply({ error: 'Messages must be 1-1000 characters.' });
+      if (text === null) return reply({ error: 'Messages must be 1-1000 characters and up to 30 lines.' });
       const message = state.editMessage(roomId, Number(payload?.id), member.memberId, text);
       if (!message) return reply({ error: 'You can only edit your own messages.' });
       delete message.preview;

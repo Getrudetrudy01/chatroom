@@ -41,6 +41,15 @@ test('sanitizeMessage trims and enforces length', () => {
   assert.equal(sanitizeMessage('x'.repeat(1001)), null);
 });
 
+test('sanitizeMessage keeps line breaks but not walls of blank lines', () => {
+  assert.equal(sanitizeMessage('shopping:\n- milk\n- eggs'), 'shopping:\n- milk\n- eggs');
+  assert.equal(sanitizeMessage('windows\r\nline\rends'), 'windows\nline\nends');
+  assert.equal(sanitizeMessage('a\n\n\n\n\n\nb'), 'a\n\nb', 'blank runs shrink to one blank line');
+  assert.equal(sanitizeMessage('a   \n  \n\n\nb'), 'a\n\nb', 'lines of spaces count as blank');
+  assert.equal(sanitizeMessage(Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n')).split('\n').length, 30);
+  assert.equal(sanitizeMessage(Array.from({ length: 31 }, (_, i) => `line ${i}`).join('\n')), null, 'at most 30 lines');
+});
+
 test('rooms expire after their lifetime', () => {
   let now = 1_000_000;
   const state = new ChatState({ now: () => now });
