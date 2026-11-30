@@ -341,3 +341,96 @@ test('demo rooms come pre-filled, greet visitors, and are rate limited', async (
   for (let i = 0; i < 5; i++) await fetch(`${server.url}/api/demo`, { method: 'POST' });
   assert.equal((await fetch(`${server.url}/api/demo`, { method: 'POST' })).status, 429);
 });
+
+test('one visitor can only start so many rooms', async (t) => {
+  const server = await startServer({ limits: { rooms: { count: 2, windowMs: 60 * 60 * 1000 } } });
+  t.after(server.stop);
+  assert.equal((await createRoom(server.url)).status, 201);
+  assert.equal((await createRoom(server.url)).status, 201);
+
+  const res = await fetch(`${server.url}/api/rooms`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(res.status, 429);
+  assert.ok(Number(res.headers.get('retry-after')) > 0);
+  assert.match((await res.json()).error, /Try again in 60 minutes/);
+  assert.equal(res.headers.get('x-powered-by'), null);
+});
+
+test('wrong passcodes are limited per visitor, even across reconnects', async (t) => {
+  const server = await startServer({ limits: { passcode: { count: 2, windowMs: 15 * 60 * 1000 } } });
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url, { passcode: 'open sesame' });
+
+  const guest = await server.client();
+  // Joining without a passcode only finds out one is needed; it isn't a guess.
+  assert.equal((await emit(guest, 'join', { roomId: room.id, name: 'guest' })).needsPasscode, true);
+  for (let i = 0; i < 2; i++) {
+    assert.match((await emit(guest, 'join', { roomId: room.id, name: 'guest', passcode: `guess${i}` })).error, /not right/);
+  }
+
+  // A fresh connection (a reload) doesn't reset the count, and even the right passcode waits.
+  const again = await server.client();
+  const blocked = await emit(again, 'join', { roomId: room.id, name: 'guest', passcode: 'open sesame' });
+  assert.match(blocked.error, /Too many wrong passcodes\. Try again in 15 minutes/);
+  assert.equal(blocked.needsPasscode, true);
+
+  // The host isn't affected.
+  const host = await server.client();
+  assert.equal((await emit(host, 'join', { roomId: room.id, name: 'host', hostKey: room.hostKey })).host, true);
+});
+
+test('away/back flapping is folded into a few member updates', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url);
+  const ana = await server.client();
+  await emit(ana, 'join', { roomId: room.id, name: 'ana' });
+  const bo = await server.client();
+  await emit(bo, 'join', { roomId: room.id, name: 'bo' });
+  await new Promise((resolve) => setTimeout(resolve, 50)); // let join updates arrive
+
+  const updates = [];
+  ana.on('members', (list) => updates.push(list));
+  for (let i = 0; i < 21; i++) bo.emit('presence', { away: i % 2 === 0 }); // 0..20, ends on away
+  await new Promise((resolve) => setTimeout(resolve, 1300));
+
+  assert.ok(updates.length >= 1 && updates.length <= 2, `got ${updates.length} updates`);
+  assert.equal(updates.at(-1).find((m) => m.name === 'bo').away, true, 'the last update has the final state');
+});
+
+test('typing signals are capped per connection', async (t) => {
+  const server = await startServer({ limits: { typing: { count: 3, windowMs: 5000 } } });
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url);
+  const ana = await server.client();
+  await emit(ana, 'join', { roomId: room.id, name: 'ana' });
+  const bo = await server.client();
+  await emit(bo, 'join', { roomId: room.id, name: 'bo' });
+
+  let seen = 0;
+  ana.on('typing', () => { seen += 1; });
+  for (let i = 0; i < 10; i++) bo.emit('typing', i % 2 === 0);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(seen, 3);
+});
+
+test('behind a proxy, passcode limits apply to each visitor, not the proxy', async (t) => {
+  const server = await startServer({ trustProxy: 1, limits: { passcode: { count: 1, windowMs: 15 * 60 * 1000 } } });
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url, { passcode: 'open sesame' });
+  const visitor = (ip) => {
+    const socket = connectClient(server.url, { transports: ['websocket'], forceNew: true, extraHeaders: { 'X-Forwarded-For': ip } });
+    t.after(() => socket.close());
+    return new Promise((resolve) => socket.on('connect', () => resolve(socket)));
+  };
+
+  const guesser = await visitor('203.0.113.7');
+  assert.match((await emit(guesser, 'join', { roomId: room.id, name: 'g', passcode: 'wrong' })).error, /not right/);
+  assert.match((await emit(guesser, 'join', { roomId: room.id, name: 'g', passcode: 'wrong' })).error, /Too many/);
+
+  const friend = await visitor('198.51.100.9');
+  assert.equal((await emit(friend, 'join', { roomId: room.id, name: 'friend', passcode: 'open sesame' })).you, 'friend');
+});

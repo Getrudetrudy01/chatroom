@@ -3,6 +3,7 @@
 const http = require('node:http');
 const path = require('node:path');
 const express = require('express');
+const proxyaddr = require('proxy-addr');
 const QRCode = require('qrcode');
 const { Server } = require('socket.io');
 const {
@@ -22,13 +23,29 @@ const {
 } = require('./chat');
 const { createPreviewer, findUrl } = require('./preview');
 const { DEMO_HOST, createDemoRoom, demoWelcome } = require('./demo');
+const { createLimiter } = require('./limits');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const MINUTE = 60 * 1000;
 const RATE_LIMIT_COUNT = 10;
 const RATE_LIMIT_WINDOW_MS = 10 * 1000;
-const MAX_PASSCODE_ATTEMPTS = 5;
 const MAX_SOCKET_PAYLOAD = 3_000_000; // room for one image
-const DEMO_LIMIT = { count: 6, windowMs: 60 * 60 * 1000 }; // demo rooms per visitor
+// Member lists go out at most this often per room when people come and go from the tab.
+const MEMBER_BROADCAST_MS = 1000;
+
+/** Default abuse limits. Each is { count, windowMs }; tests can override them. */
+const LIMITS = {
+  demo: { count: 6, windowMs: 60 * MINUTE }, // demo rooms per visitor
+  rooms: { count: 10, windowMs: 60 * MINUTE }, // rooms created per visitor
+  passcode: { count: 5, windowMs: 15 * MINUTE }, // wrong passcodes per visitor, per room
+  typing: { count: 10, windowMs: 5 * 1000 }, // typing signals per connection
+};
+
+/** "3 minutes" style wording for a wait. */
+function waitFor(ms) {
+  const minutes = Math.max(1, Math.ceil(ms / MINUTE));
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
 
 /**
  * Builds the HTTP + Socket.IO server. Call `listen` on the returned
@@ -42,23 +59,29 @@ function createChatServer({
   sweepIntervalMs = 15 * 1000,
   previewer = createPreviewer(),
   trustProxy = false,
+  limits = {},
 } = {}) {
   const app = express();
+  app.disable('x-powered-by');
   if (trustProxy) app.set('trust proxy', trustProxy);
   app.use(express.json({ limit: '4kb' }));
 
+  const limit = { ...LIMITS, ...limits };
+  const demoLimit = createLimiter(limit.demo);
+  const roomLimit = createLimiter(limit.rooms);
+  const passcodeLimit = createLimiter(limit.passcode);
+
+  /** The visitor's address for a socket, honouring `trustProxy` the same way Express does for req.ip. */
+  const socketIp = (socket) => proxyaddr(socket.request, app.get('trust proxy fn'));
+
   // Demo rooms are cheap to make, so cap them per visitor address.
-  const demoRequests = new Map();
   app.post('/api/demo', (req, res) => {
-    const now = Date.now();
-    const recent = (demoRequests.get(req.ip) ?? []).filter((t) => now - t < DEMO_LIMIT.windowMs);
-    if (recent.length >= DEMO_LIMIT.count) {
+    if (!demoLimit.allowed(req.ip)) {
       return res.status(429).json({ error: 'You have opened a lot of demo rooms. Try one of them, or start your own room.' });
     }
     const room = createDemoRoom(state);
     if (!room) return res.status(503).json({ error: 'Too many open rooms right now. Try again later.' });
-    demoRequests.set(req.ip, [...recent, now]);
-    if (demoRequests.size > 10_000) demoRequests.delete(demoRequests.keys().next().value);
+    demoLimit.hit(req.ip);
     res.status(201).json(roomInfo(room));
   });
 
@@ -74,6 +97,12 @@ function createChatServer({
     if (opensAt === null) return res.status(400).json({ error: 'Rooms can be scheduled up to a week ahead.' });
     if (lifetimeHours === null) {
       return res.status(400).json({ error: `Lifetime must be one of ${LIFETIME_HOURS.join(', ')} hours.` });
+    }
+    // Rooms are capped overall, so one visitor mustn't be able to take them all.
+    if (!roomLimit.hit(req.ip)) {
+      const wait = roomLimit.retryAfter(req.ip);
+      res.set('Retry-After', String(Math.ceil(wait / 1000)));
+      return res.status(429).json({ error: `You've started a lot of rooms. Try again in ${waitFor(wait)}.` });
     }
     const room = state.createRoom({ name, lifetimeHours, passcode, opensAt });
     if (!room) return res.status(503).json({ error: 'Too many open rooms right now. Try again later.' });
@@ -104,6 +133,24 @@ function createChatServer({
     io.to(roomId).emit('members', state.memberList(roomId));
   }
 
+  // Throttled member updates for away/back changes: the first goes out at
+  // once, and any that follow within MEMBER_BROADCAST_MS are folded into one.
+  const memberThrottle = new Map(); // roomId -> { pending }
+  function broadcastMembersSoon(roomId) {
+    const waiting = memberThrottle.get(roomId);
+    if (waiting) {
+      waiting.pending = true;
+      return;
+    }
+    broadcastMembers(roomId);
+    const entry = { pending: false };
+    memberThrottle.set(roomId, entry);
+    setTimeout(() => {
+      memberThrottle.delete(roomId);
+      if (entry.pending && state.getRoom(roomId)) broadcastMembersSoon(roomId);
+    }, MEMBER_BROADCAST_MS).unref();
+  }
+
   /** Fetches a link preview in the background and sends it out when ready. */
   function attachPreview(roomId, message) {
     const url = previewer && findUrl(message.text);
@@ -119,8 +166,8 @@ function createChatServer({
     let roomId = null;
     let member = null;
     let host = false;
-    let passcodeAttempts = 0;
     const sentAt = [];
+    const typingLimit = createLimiter({ ...limit.typing, maxKeys: 1 });
 
     /** Shared flood limit for anything a member broadcasts to the room. */
     function allowSend() {
@@ -151,12 +198,18 @@ function createChatServer({
       if (!room) return ack({ error: 'This room does not exist or has expired.' });
       if (!state.isOpen(room)) return ack({ error: 'This room has not opened yet.', notOpen: true, room: roomInfo(room) });
       const isHost = state.isHost(room.id, payload?.hostKey);
-      if (!isHost && !state.checkPasscode(room.id, payload?.passcode)) {
-        passcodeAttempts += 1;
-        if (passcodeAttempts > MAX_PASSCODE_ATTEMPTS) {
-          return ack({ error: 'Too many wrong passcodes. Reload the page to try again.', needsPasscode: true });
+      if (!isHost && room.passcodeHash) {
+        // Wrong guesses are counted per visitor and room, so reconnecting doesn't reset them.
+        const guessKey = `${room.id}|${socketIp(socket)}`;
+        if (!passcodeLimit.allowed(guessKey)) {
+          const wait = waitFor(passcodeLimit.retryAfter(guessKey));
+          return ack({ error: `Too many wrong passcodes. Try again in ${wait}.`, needsPasscode: true });
         }
-        return ack({ error: payload?.passcode ? 'That passcode is not right.' : 'This room needs a passcode.', needsPasscode: true });
+        if (!state.checkPasscode(room.id, payload?.passcode)) {
+          // An empty first try just means "this room has a passcode", so it isn't counted.
+          if (payload?.passcode) passcodeLimit.hit(guessKey);
+          return ack({ error: payload?.passcode ? 'That passcode is not right.' : 'This room needs a passcode.', needsPasscode: true });
+        }
       }
       const requested = sanitizeName(payload?.name);
       if (!requested) {
@@ -355,7 +408,7 @@ function createChatServer({
 
     socket.on('presence', (payload) => {
       if (!roomId || !state.getRoom(roomId)) return;
-      if (state.setAway(roomId, socket.id, Boolean(payload?.away))) broadcastMembers(roomId);
+      if (state.setAway(roomId, socket.id, Boolean(payload?.away))) broadcastMembersSoon(roomId);
     });
 
     socket.on('react', (payload, ack) => {
@@ -370,6 +423,8 @@ function createChatServer({
 
     socket.on('typing', (isTyping) => {
       if (!roomId || !member || state.isMuted(roomId, member)) return;
+      // Clients send a few of these a second at most; drop anything beyond that.
+      if (!typingLimit.hit('typing')) return;
       socket.to(roomId).emit('typing', { name: member.name, typing: Boolean(isTyping) });
     });
 
