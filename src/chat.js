@@ -547,8 +547,12 @@ function maxExpiresAt(room) {
   return room.opensAt + MAX_LIFETIME_HOURS * HOUR;
 }
 
-/** Public, serialisable view of a room. */
-function roomInfo(room) {
+/**
+ * Public, serialisable view of a room. `serverNow` is the server's clock at
+ * the time, so browsers can correct for their own clock being off when they
+ * count down to `opensAt` and `expiresAt`.
+ */
+function roomInfo(room, now = Date.now()) {
   return {
     id: room.id,
     name: room.name,
@@ -557,6 +561,7 @@ function roomInfo(room) {
     expiresAt: room.expiresAt,
     maxExpiresAt: maxExpiresAt(room),
     locked: Boolean(room.passcodeHash),
+    serverNow: now,
   };
 }
 

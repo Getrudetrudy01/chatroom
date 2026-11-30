@@ -36,7 +36,8 @@ form.addEventListener('change', (event) => {
   opensHint.hidden = !later;
   opensAtInput.required = later;
   if (later) {
-    const now = Date.now();
+    // The picked time is a real moment, so measure "now" by the server's clock.
+    const now = serverClock.now();
     opensAtInput.min = toLocalInput(now);
     opensAtInput.max = toLocalInput(now + WEEK);
     // Default to the next whole hour.
@@ -51,7 +52,7 @@ form.addEventListener('submit', async (event) => {
   let opensAt;
   if (scheduled()) {
     opensAt = new Date(opensAtInput.value).getTime();
-    if (!Number.isFinite(opensAt) || opensAt <= Date.now()) {
+    if (!Number.isFinite(opensAt) || opensAt <= serverClock.now()) {
       errorEl.textContent = 'Pick a time in the future, or choose Now.';
       errorEl.hidden = false;
       return;
@@ -73,6 +74,7 @@ form.addEventListener('submit', async (event) => {
     });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error || 'Could not create the room.');
+    serverClock.sync(body.serverNow);
     // The host key lets this browser end the room early and moderate. Only the creator gets it.
     storage.set(`host:${body.id}`, body.hostKey);
     remember(body);
@@ -130,7 +132,7 @@ function status(room, now) {
 }
 
 function renderRecent(rooms) {
-  const now = Date.now();
+  const now = serverClock.now();
   recentList.replaceChildren(...rooms.map((room) => {
     const li = document.createElement('li');
     const link = document.createElement('a');
@@ -157,19 +159,26 @@ function renderRecent(rooms) {
 
 /** Shows rooms this browser has been in, after checking which are still alive. */
 async function loadRecent() {
-  const saved = recentRooms().filter((r) => r.expiresAt > Date.now());
+  // Ask the server about every saved room (at most 8) before dropping any:
+  // this device's clock may be off until the first reply corrects it.
+  const saved = recentRooms();
   if (!saved.length) return;
-  renderRecent(saved);
+  renderRecent(saved.filter((r) => r.expiresAt > serverClock.now()));
   const checked = await Promise.all(saved.map(async (room) => {
     try {
+      const sentAt = Date.now();
       const res = await fetch(`/api/rooms/${encodeURIComponent(room.id)}`);
       if (res.status === 404) return null;
-      return res.ok ? { ...room, ...(await res.json()) } : room;
+      if (!res.ok) return room;
+      const info = await res.json();
+      serverClock.sync(info.serverNow, sentAt);
+      return { ...room, ...info };
     } catch {
       return room; // offline: keep what we know
     }
   }));
-  const alive = checked.filter(Boolean);
+  // Rooms the server confirmed are alive; ones we couldn't check are judged by the corrected clock.
+  const alive = checked.filter((room) => room && room.expiresAt > serverClock.now());
   storage.set('recentRooms', JSON.stringify(alive.map(({ id, name, opensAt, expiresAt }) => ({ id, name, opensAt, expiresAt }))));
   renderRecent(alive);
 }

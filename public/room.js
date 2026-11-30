@@ -240,7 +240,7 @@ function updateJumpButton() {
 
 function updateTitle() {
   let base = room ? `${room.name} · Pop-up Chat` : 'Pop-up Chat';
-  const remaining = room ? room.expiresAt - Date.now() : Infinity;
+  const remaining = room ? room.expiresAt - serverClock.now() : Infinity;
   if (me && remaining > 0 && remaining < URGENT_MS) base = `🔥 ${formatRemaining(remaining)} left · ${base}`;
   document.title = unseenWhileAway > 0 ? `(${unseenWhileAway}) ${base}` : base;
 }
@@ -318,7 +318,7 @@ function checkWarnings(remaining) {
 function startCountdown() {
   clearTimeout(countdownTimer);
   const tick = () => {
-    const remaining = room.expiresAt - Date.now();
+    const remaining = room.expiresAt - serverClock.now();
     if (remaining <= 0) {
       showGone();
       return;
@@ -544,7 +544,7 @@ function renderBubble(li, message) {
     const fuse = el('span', 'msg-fuse');
     const fill = el('span');
     fill.style.animationDuration = `${message.expiresAt - message.time}ms`;
-    fill.style.animationDelay = `${-(Date.now() - message.time)}ms`;
+    fill.style.animationDelay = `${-(serverClock.now() - message.time)}ms`;
     fuse.title = `Disappears at ${formatTime(message.expiresAt)}`;
     fuse.append(fill);
     bubble.append(fuse);
@@ -686,7 +686,7 @@ function renderMessage(message) {
 /** Removes a disappearing message locally at its time, even between server sweeps. */
 function scheduleExpiry(message) {
   if (!message.expiresAt || expiryTimers.has(message.id)) return;
-  const delay = message.expiresAt - Date.now();
+  const delay = message.expiresAt - serverClock.now();
   expiryTimers.set(message.id, setTimeout(() => removeMessages([message.id]), Math.max(0, delay)));
 }
 
@@ -984,7 +984,11 @@ function pickMention(name) {
 
 function join(name) {
   return new Promise((resolve) => {
-    socket.emit('join', { roomId, name, passcode, clientId, hostKey: storage.get(hostKeyName) || undefined }, resolve);
+    const sentAt = Date.now();
+    socket.emit('join', { roomId, name, passcode, clientId, hostKey: storage.get(hostKeyName) || undefined }, (result) => {
+      serverClock.sync(result.room?.serverNow, sentAt);
+      resolve(result);
+    });
   });
 }
 
@@ -1102,10 +1106,11 @@ function connect() {
 
   socket.on('room', (info) => {
     const added = info.expiresAt > room.expiresAt;
+    serverClock.sync(info.serverNow);
     room = info;
     rememberRoom();
     // Re-arm any warnings the new fuse length has moved us back out of.
-    const remaining = room.expiresAt - Date.now();
+    const remaining = room.expiresAt - serverClock.now();
     warned = new Set([...warned].filter((minutes) => remaining <= minutes * MINUTE));
     startCountdown();
     if (added) showToast({ title: 'An hour was added', text: `${formatRemaining(remaining)} left on the fuse.` });
@@ -1160,7 +1165,7 @@ function showWaiting() {
   rememberRoom();
   clearInterval(waitingTimer);
   const tick = () => {
-    const left = room.opensAt - Date.now();
+    const left = room.opensAt - serverClock.now();
     if (left <= 0) {
       clearInterval(waitingTimer);
       els.waitingDialog.hidden = true;
@@ -1564,16 +1569,18 @@ document.addEventListener('visibilitychange', () => {
 
 (async function init() {
   setTtl(0);
+  const sentAt = Date.now();
   const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`);
   if (!res.ok) {
     showGone('Room not found', 'This room never existed or has already vanished, along with its messages.');
     return;
   }
   room = await res.json();
+  serverClock.sync(room.serverNow, sentAt);
   els.title.textContent = room.name;
   els.joinRoomName.textContent = room.name;
   updateTitle();
   connect();
-  if (room.opensAt > Date.now()) showWaiting();
+  if (room.opensAt > serverClock.now()) showWaiting();
   else showNameDialog();
 })();

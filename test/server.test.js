@@ -465,3 +465,21 @@ test('with a CDN client-address header, limits follow it on every route', async 
   assert.match((await guess(await socketFor(asVisitor('203.0.113.7', '192.0.2.5')))).error, /Too many/, 'a forged X-Forwarded-For does not reset passcode guesses');
   assert.match((await guess(await socketFor(asVisitor('198.51.100.9', '192.0.2.6')))).error, /not right/, 'another visitor has their own guesses');
 });
+
+test('room info carries the server clock so browsers can correct theirs', async (t) => {
+  const now = Date.UTC(2030, 0, 1, 12, 0, 0); // a server clock far from this machine's
+  const server = await startServer({ state: new ChatState({ now: () => now }) });
+  t.after(server.stop);
+
+  const { body: room } = await createRoom(server.url, { lifetimeHours: 1 });
+  assert.equal(room.serverNow, now);
+  assert.equal(room.expiresAt - room.serverNow, 60 * 60 * 1000);
+  assert.equal((await (await fetch(`${server.url}/api/rooms/${room.id}`)).json()).serverNow, now);
+
+  const socket = await server.client();
+  const joined = await emit(socket, 'join', { roomId: room.id, name: 'kai' });
+  assert.equal(joined.room.serverNow, now);
+  const update = next(socket, 'room');
+  await emit(socket, 'extend');
+  assert.equal((await update).serverNow, now);
+});

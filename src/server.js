@@ -96,7 +96,7 @@ function createChatServer({
     const room = createDemoRoom(state);
     if (!room) return res.status(503).json({ error: 'Too many open rooms right now. Try again later.' });
     demoLimit.hit(ip);
-    res.status(201).json(roomInfo(room));
+    res.status(201).json(roomInfo(room, state.now()));
   });
 
   app.get('/healthz', (_req, res) => res.json({ ok: true, rooms: state.rooms.size }));
@@ -138,13 +138,13 @@ function createChatServer({
     }
     const room = state.createRoom({ name, lifetimeHours, passcode, opensAt });
     if (!room) return res.status(503).json({ error: 'Too many open rooms right now. Try again later.' });
-    res.status(201).json({ ...roomInfo(room), hostKey: room.hostKey });
+    res.status(201).json({ ...roomInfo(room, state.now()), hostKey: room.hostKey });
   });
 
   app.get('/api/rooms/:id', (req, res) => {
     const room = state.getRoom(req.params.id);
     if (!room) return res.status(404).json({ error: 'This room does not exist or has expired.' });
-    res.json({ ...roomInfo(room), members: state.members(room.id).length });
+    res.json({ ...roomInfo(room, state.now()), members: state.members(room.id).length });
   });
 
   app.get('/api/rooms/:id/qr.svg', async (req, res) => {
@@ -232,7 +232,7 @@ function createChatServer({
       if (roomId) return ack({ error: 'Already in a room.' });
       const room = state.getRoom(payload?.roomId);
       if (!room) return ack({ error: 'This room does not exist or has expired.' });
-      if (!state.isOpen(room)) return ack({ error: 'This room has not opened yet.', notOpen: true, room: roomInfo(room) });
+      if (!state.isOpen(room)) return ack({ error: 'This room has not opened yet.', notOpen: true, room: roomInfo(room, state.now()) });
       const isHost = state.isHost(room.id, payload?.hostKey);
       if (!isHost && room.passcodeHash) {
         // Wrong guesses are counted per visitor and room, so reconnecting doesn't reset them.
@@ -274,7 +274,7 @@ function createChatServer({
       member = state.join(roomId, socket.id, requested, clientId);
       socket.join(roomId);
       ack({
-        room: roomInfo(room),
+        room: roomInfo(room, state.now()),
         you: member.name,
         memberId: member.memberId,
         host,
@@ -375,9 +375,9 @@ function createChatServer({
       if (error) return reply({ error });
       const room = state.extendRoom(roomId, 1);
       if (!room) return reply({ error: `Rooms can last ${MAX_LIFETIME_HOURS} hours at most.` });
-      io.to(roomId).emit('room', roomInfo(room));
+      io.to(roomId).emit('room', roomInfo(room, state.now()));
       io.to(roomId).emit('system', { text: `${member.name} added an hour`, time: Date.now() });
-      reply({ ok: true, room: roomInfo(room) });
+      reply({ ok: true, room: roomInfo(room, state.now()) });
     });
 
     socket.on('close', (_payload, ack) => {
