@@ -1,0 +1,22 @@
+# Render Blueprint: one free web service.
+# Free services sleep after 15 minutes without traffic, which clears every
+# room (they live in memory and there is no persistent disk on the free plan).
+services:
+  - type: web
+    name: popup-chat-getrude
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/index.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Photos are held in memory; keep them well inside the 512 MB instance.
+      - key: IMAGE_BUDGET_MB
+        value: "120"
+      # Temporary: shows /debug/proxy-chain so TRUST_PROXY can be set correctly.
+      # Remove once TRUST_PROXY is set.
+      - key: SHOW_PROXY_CHAIN
+        value: "1"

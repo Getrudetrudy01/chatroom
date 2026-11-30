@@ -2,7 +2,7 @@
 
 Chat rooms with a fuse. Start a room for anything, share the link, and let it burn out when you're done. No accounts, nothing kept.
 
-**[Try it live →](https://popup-chat-getrude.fly.dev)** Click **Try a demo room** to land in a conversation that's already going.
+**[Try it live →](https://popup-chat-getrude.onrender.com)** Click **Try a demo room** to land in a conversation that's already going. It runs on a free plan, so the first visit after a quiet spell can take about a minute to wake up.
 
 ![The last seconds of a room: the fuse burns out while people chat, then the room vanishes](docs/fuse.gif)
 
@@ -74,9 +74,17 @@ What this doesn't cover:
 
 The app needs a server that keeps WebSocket connections open, so serverless hosts aren't a good fit. Render, Fly.io and Railway all work. Run a **single instance**, because rooms live in that one process's memory.
 
-### Fly.io (live at https://popup-chat-getrude.fly.dev)
+### Render (live at https://popup-chat-getrude.onrender.com)
 
-[fly.toml](fly.toml) runs one 512 MB machine in Frankfurt with a 1 GB encrypted volume at `/data`. The machine stops when idle and starts on the next visit; rooms are saved to the volume on the way down. Scheduled volume backups are turned off so messages never linger in backups.
+[render.yaml](render.yaml) is a Render Blueprint for one free web service in Frankfurt. In the Render dashboard choose **New → Blueprint**, pick this repository, and Render deploys every push to `main`.
+
+What the free plan means for rooms:
+- **Sleep clears rooms.** The service sleeps after 15 minutes without traffic and takes about a minute to wake. There's no persistent disk on the free plan, so rooms (and the restart snapshot) don't survive a sleep, a restart or a redeploy.
+- **Behind Render's proxy**, set `TRUST_PROXY` to the number of proxies Render adds, or every visitor looks like the same address and shares one set of rate limits. To find it, set `SHOW_PROXY_CHAIN=1`, open `/debug/proxy-chain`, count the addresses Render added, then set `TRUST_PROXY` and remove `SHOW_PROXY_CHAIN`.
+
+### Fly.io
+
+[fly.toml](fly.toml) runs one 512 MB machine in Frankfurt with a 1 GB encrypted volume at `/data`, so rooms survive the machine stopping when idle. Fly no longer has a free plan for new usage.
 
 ```bash
 fly deploy --remote-only --depot=false   # --depot=false: the default builder's TLS fails on this network
@@ -99,7 +107,7 @@ docker run -p 3000:3000 -v popup-data:/data -e TRUST_PROXY=1 popup-chat
 
 - **Link previews** are fetched by the server. To stop the server being used to reach internal services, it refuses loopback, private, link-local and other non-public addresses. It checks every DNS answer and every redirect, and only uses ports 80 and 443. It also caps each fetch at 4 seconds and 512 KB. Preview images are https only and load with `no-referrer`. They load from the linked site, so that site can see the viewer's IP address.
 - **Photos** must be PNG, JPEG, WebP or GIF data URLs of up to about 1.5 MB. Each room keeps at most about 9 MB of photos, dropping the oldest first, and there's an overall cap across all rooms.
-- **Abuse limits:** each person can do 10 things per 10 seconds (messages, reactions, votes and so on), and each connection gets 5 passcode tries.
+- **Abuse limits:** each person can do 10 things per 10 seconds (messages, reactions, votes and so on). Each visitor can start 10 rooms an hour and gets 5 wrong passcodes per room every 15 minutes (reconnecting doesn't reset this). Typing signals and away/back updates are throttled too. Limits are per visitor address, so set `TRUST_PROXY` correctly behind a load balancer.
 - **Host key:** a random secret given only to the room's creator and kept in their browser's storage. Clearing site data means they can no longer moderate or end the room.
 
 ## Project layout

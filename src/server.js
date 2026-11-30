@@ -87,6 +87,16 @@ function createChatServer({
 
   app.get('/healthz', (_req, res) => res.json({ ok: true, rooms: state.rooms.size }));
 
+  // Off by default. Turn on with SHOW_PROXY_CHAIN=1 on a new host to see how many
+  // proxies add themselves to X-Forwarded-For, then set TRUST_PROXY to match.
+  if (process.env.SHOW_PROXY_CHAIN === '1') {
+    app.get('/debug/proxy-chain', (req, res) => res.json({
+      forwardedFor: req.get('x-forwarded-for') ?? null,
+      socketAddress: req.socket.remoteAddress,
+      seenAs: req.ip,
+    }));
+  }
+
   app.post('/api/rooms', (req, res) => {
     const name = sanitizeRoomName(req.body?.name);
     const lifetimeHours = sanitizeLifetime(req.body?.lifetimeHours);
