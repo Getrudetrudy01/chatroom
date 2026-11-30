@@ -89,12 +89,19 @@ function createChatServer({
 
   // Off by default. Turn on with SHOW_PROXY_CHAIN=1 on a new host to see how many
   // proxies add themselves to X-Forwarded-For, then set TRUST_PROXY to match.
-  if (process.env.SHOW_PROXY_CHAIN === '1') {
-    app.get('/debug/proxy-chain', (req, res) => res.json({
-      forwardedFor: req.get('x-forwarded-for') ?? null,
-      socketAddress: req.socket.remoteAddress,
-      seenAs: req.ip,
-    }));
+  // Page requests and live (WebSocket) connections can take different routes,
+  // so the live-connection view is available as the `debug:proxy-chain` event.
+  const showProxyChain = process.env.SHOW_PROXY_CHAIN === '1';
+  const proxyChain = (request, seenAs) => ({
+    forwardedFor: request.headers['x-forwarded-for'] ?? null,
+    cfConnectingIp: request.headers['cf-connecting-ip'] ?? null,
+    trueClientIp: request.headers['true-client-ip'] ?? null,
+    realIp: request.headers['x-real-ip'] ?? null,
+    socketAddress: request.socket.remoteAddress,
+    seenAs,
+  });
+  if (showProxyChain) {
+    app.get('/debug/proxy-chain', (req, res) => res.json(proxyChain(req, req.ip)));
   }
 
   app.post('/api/rooms', (req, res) => {
@@ -200,6 +207,10 @@ function createChatServer({
     }
 
     const ackOf = (ack) => (typeof ack === 'function' ? ack : () => {});
+
+    if (showProxyChain) {
+      socket.on('debug:proxy-chain', (_payload, ack) => ackOf(ack)(proxyChain(socket.request, socketIp(socket))));
+    }
 
     socket.on('join', (payload, ack) => {
       if (typeof ack !== 'function') return;
