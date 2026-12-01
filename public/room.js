@@ -11,6 +11,8 @@ const els = {
   here: $('room-here'),
   extend: $('extend'),
   toasts: $('toasts'),
+  announce: $('announce'),
+  announceUrgent: $('announce-urgent'),
   fuse: document.querySelector('.fuse'),
   fuseFill: $('fuse-fill'),
   invite: $('invite'),
@@ -47,6 +49,7 @@ const els = {
   ttlLabel: $('ttl-label'),
   input: $('message-input'),
   sendButton: document.querySelector('#composer .send'),
+  members: $('members-panel'),
   membersBackdrop: $('members-backdrop'),
   membersClose: $('members-close'),
   memberCount: $('member-count'),
@@ -252,7 +255,8 @@ function updateTitle() {
  */
 function showToast({ title, text, tone = 'info', actions = [], sticky = tone === 'urgent' }) {
   const toast = el('div', `toast ${tone}`);
-  toast.setAttribute('role', tone === 'urgent' ? 'alert' : 'status');
+  // Read out through the announcement regions; urgent ones interrupt.
+  announce(text ? `${title}. ${text}` : title, { urgent: tone === 'urgent' });
   const mark = el('span', 'toast-icon');
   mark.setAttribute('aria-hidden', 'true');
 
@@ -388,16 +392,84 @@ function offerNotifications() {
 
 /* ---------- Dialogs ---------- */
 
+/** Dialogs people can close themselves (close button, backdrop, Escape). */
 const dialogs = () => [els.inviteDialog, els.endDialog, els.pollDialog, els.renameDialog, els.lightbox];
 
-function openDialog(dialog, focusTarget = dialog.querySelector('[data-close]')) {
-  dialog.hidden = false;
-  focusTarget?.focus();
+// Open dialogs, innermost last, each with what had focus before it opened.
+const openLayers = [];
+const ANNOUNCERS = new Set(['announce', 'announce-urgent']);
+
+/**
+ * Only the top dialog can be reached: everything else on the page is made
+ * inert, so Tab can't wander behind it and screen readers don't read it.
+ * The announcement regions stay live so they're still heard.
+ */
+function updateInert() {
+  const top = openLayers.at(-1)?.dialog;
+  for (const child of document.body.children) {
+    if (child.tagName === 'SCRIPT' || ANNOUNCERS.has(child.id)) continue;
+    child.inert = Boolean(top) && child !== top;
+  }
 }
 
-function closeDialog(dialog) {
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const isVisible = (node) => node && !node.closest('[hidden]');
+
+/** Shows a dialog on top of anything already open, and moves focus into it. */
+function openDialog(dialog, focusTarget = dialog.querySelector('[data-close]')) {
+  if (!openLayers.some((layer) => layer.dialog === dialog)) {
+    openLayers.push({ dialog, returnTo: document.activeElement });
+  }
+  dialog.hidden = false;
+  updateInert();
+  const target = isVisible(focusTarget) ? focusTarget : [...dialog.querySelectorAll(FOCUSABLE)].find(isVisible);
+  target?.focus();
+}
+
+/**
+ * Hides a dialog and gives focus back to whatever had it before the dialog
+ * opened, if that's still there, or else to the message box.
+ */
+function closeDialog(dialog, { restoreFocus = true } = {}) {
   dialog.hidden = true;
-  if (!els.input.disabled) els.input.focus();
+  const index = openLayers.findIndex((layer) => layer.dialog === dialog);
+  if (index === -1) return;
+  const [{ returnTo }] = openLayers.splice(index, 1);
+  updateInert();
+  if (!restoreFocus) return;
+  if (returnTo?.isConnected && isVisible(returnTo) && !returnTo.disabled && !returnTo.closest('[inert]')) {
+    returnTo.focus();
+  } else if (openLayers.length) {
+    [...openLayers.at(-1).dialog.querySelectorAll(FOCUSABLE)].find(isVisible)?.focus();
+  } else if (!els.input.disabled) {
+    els.input.focus();
+  }
+}
+
+function closeAllDialogs() {
+  for (const { dialog } of [...openLayers]) closeDialog(dialog, { restoreFocus: false });
+}
+
+/* ---------- Screen reader announcements ---------- */
+
+/**
+ * Reads a short line out to screen readers. Only new messages and room
+ * events go through here; reaction counts, poll tallies and typing are left
+ * on the page without being announced, so they don't drown out the chat.
+ */
+function announce(text, { urgent = false } = {}) {
+  if (!text) return;
+  const region = urgent ? els.announceUrgent : els.announce;
+  region.append(el('p', '', text));
+  while (region.children.length > 5) region.firstElementChild.remove();
+}
+
+/** How a new message is read out. */
+function spokenMessage(message) {
+  if (message.poll) return `${message.name} started a poll: ${message.poll.question}`;
+  const who = message.replyTo ? `${message.name}, replying to ${message.replyTo.name}` : message.name;
+  if (message.image) return `${who} sent a photo${message.text ? `: ${message.text}` : ''}`;
+  return `${who}: ${message.text}`;
 }
 
 function showGone(title, text) {
@@ -406,10 +478,11 @@ function showGone(title, text) {
   closing = true;
   clearTimeout(countdownTimer);
   clearInterval(waitingTimer);
+  closeAllDialogs();
   for (const dialog of [els.nameDialog, els.waitingDialog, ...dialogs()]) dialog.hidden = true;
   els.endRoom.hidden = true;
   els.goneSave.hidden = messageLog.size === 0;
-  els.gone.hidden = false;
+  openDialog(els.gone, els.goneSave.hidden ? els.gone.querySelector('a') : els.goneSave);
   forgetRecentRoom();
   updateComposer();
 }
@@ -851,6 +924,7 @@ function toggleMembersPanel(open) {
   els.membersBackdrop.hidden = !open;
   els.here.setAttribute('aria-expanded', String(open));
   if (open) els.membersClose.focus();
+  else if (document.activeElement === els.membersClose || els.members.contains(document.activeElement)) els.here.focus();
 }
 
 function renderTyping() {
@@ -1028,7 +1102,7 @@ function enterRoom(result) {
   room = result.room;
   muted = result.muted;
   storage.set('nickname', me);
-  els.nameDialog.hidden = true;
+  closeDialog(els.nameDialog, { restoreFocus: false });
   els.endRoom.hidden = !isHost;
   els.title.textContent = room.name;
   rememberRoom();
@@ -1071,6 +1145,7 @@ function connect() {
   });
 
   socket.on('message', (message) => {
+    if (!isMine(message)) announce(spokenMessage(message));
     const stickToBottom = isNearBottom() || isMine(message);
     alertIfForMe(message, renderMessage(message));
     if (document.visibilityState !== 'visible') {
@@ -1125,6 +1200,7 @@ function connect() {
   });
 
   socket.on('system', ({ text }) => {
+    announce(text);
     const stickToBottom = isNearBottom();
     renderSystem(text);
     if (stickToBottom) scrollToBottom();
@@ -1173,7 +1249,7 @@ function connect() {
   socket.on('closed', ({ by }) => {
     closing = true;
     clearTimeout(countdownTimer);
-    for (const dialog of dialogs()) dialog.hidden = true;
+    closeAllDialogs();
     updateComposer();
     // Let the fuse burn out before the room disappears.
     els.fuse.classList.add('burning-out');
@@ -1188,15 +1264,15 @@ function connect() {
 function showWaiting() {
   els.waitingTitle.textContent = room.name;
   els.waitingWhen.textContent = `Opens ${formatWhen(room.opensAt)}. The fuse starts then.`;
-  els.nameDialog.hidden = true;
-  els.waitingDialog.hidden = false;
+  closeDialog(els.nameDialog, { restoreFocus: false });
+  openDialog(els.waitingDialog, els.waitingInvite);
   rememberRoom();
   clearInterval(waitingTimer);
   const tick = () => {
     const left = room.opensAt - serverClock.now();
     if (left <= 0) {
       clearInterval(waitingTimer);
-      els.waitingDialog.hidden = true;
+      closeDialog(els.waitingDialog, { restoreFocus: false });
       showNameDialog();
       return;
     }
@@ -1209,8 +1285,7 @@ function showWaiting() {
 function showNameDialog() {
   els.nameInput.value = els.nameInput.value || storage.get('nickname') || '';
   els.passcodeField.hidden = !room.locked || Boolean(storage.get(hostKeyName));
-  els.nameDialog.hidden = false;
-  els.nameInput.focus();
+  openDialog(els.nameDialog, els.nameInput);
   els.nameInput.select();
 }
 
@@ -1596,7 +1671,11 @@ for (const dialog of dialogs()) {
 }
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  for (const dialog of dialogs()) if (!dialog.hidden) closeDialog(dialog);
+  const top = openLayers.at(-1)?.dialog;
+  if (top && dialogs().includes(top)) {
+    closeDialog(top);
+    return;
+  }
   if (document.body.classList.contains('members-open')) toggleMembersPanel(false);
 });
 

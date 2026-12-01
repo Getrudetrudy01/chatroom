@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pop-up Chat</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Figtree:wght@400..700&family=JetBrains+Mono:wght@500&display=swap">
+  <link rel="preload" href="/fonts/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -34,7 +34,10 @@
     </div>
   </header>
 
-  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="toasts" class="toasts"></div>
+  <!-- Screen readers hear new messages and room events here, not every update to the page. -->
+  <div id="announce" class="visually-hidden" aria-live="polite" aria-relevant="additions"></div>
+  <div id="announce-urgent" class="visually-hidden" aria-live="assertive" aria-relevant="additions"></div>
 
   <div class="room-body">
     <section class="chat" id="chat">
@@ -43,11 +46,11 @@
           <p class="empty-title">It's quiet in here.</p>
           <p>Send the first message, or use Invite to bring people in.</p>
         </div>
-        <ol id="messages" class="messages" aria-live="polite"></ol>
+        <ol id="messages" class="messages" aria-label="Messages"></ol>
         <button id="jump-new" type="button" class="jump" hidden></button>
         <div class="drop-hint" aria-hidden="true"><p>Drop a photo to share it</p></div>
       </div>
-      <p id="typing" class="typing" aria-live="polite"></p>
+      <p id="typing" class="typing"></p>
       <p id="muted-banner" class="muted-banner" hidden>The host has muted you. You can still read along.</p>
       <div id="context-bar" class="context-bar" hidden>
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path id="context-icon" d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -99,9 +102,9 @@
   <div id="members-backdrop" class="members-backdrop" hidden></div>
 
   <div id="name-dialog" class="overlay" hidden>
-    <form id="name-form" class="dialog stack">
+    <form id="name-form" class="dialog stack" role="dialog" aria-modal="true" aria-labelledby="join-eyebrow join-room-name">
       <div>
-        <p class="eyebrow">You're joining</p>
+        <p id="join-eyebrow" class="eyebrow">You're joining</p>
         <h2 id="join-room-name" class="dialog-title"></h2>
       </div>
       <label class="field">
@@ -203,13 +206,13 @@
     </div>
   </div>
 
-  <div id="lightbox" class="overlay lightbox" hidden>
+  <div id="lightbox" class="overlay lightbox" role="dialog" aria-modal="true" aria-label="Photo" hidden>
     <img id="lightbox-image" alt="">
     <button type="button" class="icon-button lightbox-close" data-close aria-label="Close">×</button>
   </div>
 
   <div id="gone" class="overlay" hidden>
-    <div class="dialog stack">
+    <div class="dialog stack" role="dialog" aria-modal="true" aria-labelledby="gone-title" aria-describedby="gone-text">
       <div class="ash" aria-hidden="true"></div>
       <h2 id="gone-title" class="dialog-title">This room has vanished</h2>
       <p id="gone-text" class="muted">Pop-up rooms disappear when their time is up, along with every message.</p>

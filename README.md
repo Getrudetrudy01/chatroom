@@ -113,6 +113,7 @@ docker run -p 3000:3000 -v popup-data:/data -e TRUST_PROXY=1 popup-chat
 - **Photos** must be PNG, JPEG, WebP or GIF data URLs of up to about 1.5 MB. Each room keeps at most about 9 MB of photos, dropping the oldest first, and there's an overall cap across all rooms.
 - **Abuse limits:** each person can do 10 things per 10 seconds (messages, reactions, votes and so on). Each visitor can start 10 rooms an hour and gets 5 wrong passcodes per room every 15 minutes (reconnecting doesn't reset this). Typing signals and away/back updates are throttled too. Limits are per visitor address, so set `TRUST_PROXY` (or `CLIENT_IP_HEADER`) correctly behind a load balancer or CDN.
 - **Host key:** a random secret given only to the room's creator and kept in their browser's storage. Clearing site data means they can no longer moderate or end the room.
+- **No third-party requests:** fonts are served by the app itself (`public/fonts`, SIL Open Font License), so opening a page doesn't send visitors' addresses to Google or anyone else. The one exception is link-preview images, which load from the linked site.
 
 ## Project layout
 
@@ -128,6 +129,8 @@ public/
   room.html, room.js    Chat room
   theme.js              Light/dark toggle
   style.css             Styles
+  clock.js              Corrects countdowns for devices whose clock is off
+  fonts/                Self-hosted fonts and their licences
 test/                   Unit and end-to-end tests (node:test)
 ```
 
