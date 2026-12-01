@@ -1,4 +1,8 @@
-'use strict';
+import { storage } from './lib/storage.js';
+import { MINUTE, formatRemaining } from './lib/format.js';
+import { recentRooms, rememberRoom, saveRecentRooms } from './lib/recent-rooms.js';
+
+// serverClock comes from /clock.js, loaded first.
 
 const form = document.getElementById('create-form');
 const errorEl = document.getElementById('create-error');
@@ -7,17 +11,7 @@ const opensHint = document.getElementById('opens-hint');
 const recentSection = document.getElementById('recent');
 const recentList = document.getElementById('recent-list');
 
-const MINUTE = 60 * 1000;
 const WEEK = 7 * 24 * 60 * MINUTE;
-
-const storage = {
-  get(key) {
-    try { return localStorage.getItem(key); } catch { return null; }
-  },
-  set(key, value) {
-    try { localStorage.setItem(key, value); } catch { /* not essential */ }
-  },
-};
 
 /** A datetime-local value (local time, no zone) for a timestamp. */
 function toLocalInput(ms) {
@@ -77,7 +71,7 @@ form.addEventListener('submit', async (event) => {
     serverClock.sync(body.serverNow);
     // The host key lets this browser end the room early and moderate. Only the creator gets it.
     storage.set(`host:${body.id}`, body.hostKey);
-    remember(body);
+    rememberRoom(body);
     window.location.href = `/r/${body.id}`;
   } catch (err) {
     errorEl.textContent = err.message;
@@ -108,21 +102,6 @@ demoButton.addEventListener('click', async () => {
 });
 
 /* ---------- Your rooms (kept only in this browser) ---------- */
-
-function recentRooms() {
-  try { return JSON.parse(storage.get('recentRooms')) || []; } catch { return []; }
-}
-
-function remember(room) {
-  const entry = { id: room.id, name: room.name, opensAt: room.opensAt, expiresAt: room.expiresAt };
-  storage.set('recentRooms', JSON.stringify([entry, ...recentRooms().filter((r) => r.id !== room.id)].slice(0, 8)));
-}
-
-function formatRemaining(ms) {
-  const minutes = Math.max(0, Math.ceil(ms / MINUTE));
-  const hours = Math.floor(minutes / 60);
-  return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
-}
 
 function status(room, now) {
   if (room.opensAt > now) {
@@ -179,7 +158,7 @@ async function loadRecent() {
   }));
   // Rooms the server confirmed are alive; ones we couldn't check are judged by the corrected clock.
   const alive = checked.filter((room) => room && room.expiresAt > serverClock.now());
-  storage.set('recentRooms', JSON.stringify(alive.map(({ id, name, opensAt, expiresAt }) => ({ id, name, opensAt, expiresAt }))));
+  saveRecentRooms(alive);
   renderRecent(alive);
 }
 

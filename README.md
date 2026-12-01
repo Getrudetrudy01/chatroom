@@ -11,7 +11,7 @@ Chat rooms with a fuse. Start a room for anything, share the link, and let it bu
 | ![Home page: "Chat rooms with a fuse."](docs/home.png) | ![A room with a reply, a poll, a disappearing message and a welcome](docs/room.png) |
 | ![The same room in dark mode](docs/room-dark.png) | <img src="docs/mobile.png" alt="The room on a phone" width="260"> |
 
-**Under the hood:** Node.js, Express and Socket.IO with plain HTML, CSS and JavaScript (no framework). No database: rooms live in memory and survive restarts through a snapshot that is deleted as soon as it's loaded. Link previews are protected against server-side request forgery. 48 automated tests.
+**Under the hood:** Node.js, Express and Socket.IO with plain HTML, CSS and JavaScript (no framework). No database: rooms live in memory and survive restarts through a snapshot that is deleted as soon as it's loaded. Link previews are protected against server-side request forgery. 50 automated tests.
 
 ## Features
 
@@ -124,12 +124,14 @@ src/
   preview.js   Link previews with SSRF protection
   server.js    Express routes + Socket.IO events
   index.js     Entry point: startup, snapshot restore, graceful shutdown
-public/
+public/                 Plain HTML, CSS and ES modules; no build step
   index.html, home.js   Create-a-room page and "your rooms"
-  room.html, room.js    Chat room
+  room.html, room.js    Chat room: room state, messages, connection, composer
+  room/                 Room page pieces: dialogs, toasts, announcements, photos, saved copies, sound
+  lib/                  Shared by both pages: storage, formatting, "your rooms" list
+  clock.js              Corrects countdowns for devices whose clock is off
   theme.js              Light/dark toggle
   style.css             Styles
-  clock.js              Corrects countdowns for devices whose clock is off
   fonts/                Self-hosted fonts and their licences
 test/                   Unit and end-to-end tests (node:test)
 ```

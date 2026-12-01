@@ -1,10 +1,20 @@
-'use strict';
+import { storage } from './lib/storage.js';
+import { MINUTE, formatTime, formatRemaining, formatUntil, formatWhen, formatBytes, namesOf } from './lib/format.js';
+import { rememberRoom as addToRecentRooms, forgetRoom } from './lib/recent-rooms.js';
+import { $, el, icon, ICONS, renderAvatar } from './room/dom.js';
+import { announce, spokenMessage } from './room/announce.js';
+import { showToast, toastError } from './room/toasts.js';
+import { openDialog, closeDialog, closeAllDialogs, topDialog } from './room/dialogs.js';
+import { prepareImage } from './room/photos.js';
+import { transcript, transcriptFileName, downloadText } from './room/transcript.js';
+import { enableSound, playPing } from './room/sound.js';
+
+// serverClock comes from /clock.js and io from /socket.io/socket.io.js, both loaded first.
 
 const roomId = decodeURIComponent(window.location.pathname.split('/').pop());
 const seenKey = `lastSeen:${roomId}`;
 const hostKeyName = `host:${roomId}`;
 
-const $ = (id) => document.getElementById(id);
 const els = {
   title: $('room-title'),
   countdown: $('room-countdown'),
@@ -85,16 +95,6 @@ const els = {
   goneSave: $('gone-save'),
 };
 
-// localStorage can throw in private windows or when storage is blocked.
-const storage = {
-  get(key) {
-    try { return localStorage.getItem(key); } catch { return null; }
-  },
-  set(key, value) {
-    try { localStorage.setItem(key, value); } catch { /* not essential */ }
-  },
-};
-
 // Identifies this browser so a refresh can take back its own nickname.
 const clientId = (() => {
   let id = storage.get('clientId');
@@ -105,19 +105,10 @@ const clientId = (() => {
   return id;
 })();
 
-const MINUTE = 60 * 1000;
 const GROUP_GAP = 5 * MINUTE;
 const URGENT_MS = 10 * MINUTE;
 const REACTIONS = ['👍', '😂', '❤️', '🎉', '😮'];
 const TTL_CHOICES = [0, 60, 3600];
-const MAX_IMAGE_LENGTH = 2_000_000;
-const MAX_IMAGE_SIDE = 1600;
-const ICONS = {
-  reply: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v5',
-  edit: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4',
-  delete: 'M5 7h14M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3',
-};
-
 // Burn-down warnings, most urgent first. Each shows once per fuse length.
 const WARNINGS = [
   { minutes: 1, tone: 'urgent', title: 'Less than a minute left', text: 'This room and every message in it are about to vanish.' },
@@ -135,7 +126,6 @@ let members = [];
 let passcode = '';
 let context = null; // { mode: 'reply' | 'edit', id }
 let closing = false;
-let audio = null;
 let ttl = 0;
 let pendingImage = null;
 let lastRenderedId = 0;
@@ -149,72 +139,7 @@ const typers = new Map();
 const messageLog = new Map(); // id -> message, in the order shown
 const expiryTimers = new Map();
 
-/* ---------- Formatting and small helpers ---------- */
-
-function formatTime(ms) {
-  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
-function formatRemaining(ms) {
-  const minutes = Math.max(0, Math.ceil(ms / MINUTE));
-  const hours = Math.floor(minutes / 60);
-  if (hours > 0) return `${hours}h ${minutes % 60}m`;
-  return `${minutes}m`;
-}
-
-/** Countdown with seconds once it's close, for the "opens in" screen. */
-function formatUntil(ms) {
-  if (ms >= 60 * MINUTE) return formatRemaining(ms);
-  const seconds = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
-}
-
-function formatWhen(ms) {
-  return new Date(ms).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' });
-}
-
-function formatBytes(length) {
-  return `${Math.round((length * 3) / 4 / 1024)} KB`;
-}
-
-/** A stable hue per nickname so people keep their colour across visits. */
-function hueFor(name) {
-  let hash = 0;
-  for (const ch of name.toLowerCase()) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
-  return hash % 360;
-}
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function renderAvatar(name) {
-  const avatar = el('span', 'avatar', name.charAt(0).toUpperCase());
-  avatar.style.setProperty('--hue', hueFor(name));
-  avatar.setAttribute('aria-hidden', 'true');
-  return avatar;
-}
-
-function icon(path, size = 16) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', size);
-  svg.setAttribute('height', size);
-  svg.setAttribute('aria-hidden', 'true');
-  const p = document.createElementNS(ns, 'path');
-  p.setAttribute('d', path);
-  p.setAttribute('fill', 'none');
-  p.setAttribute('stroke', 'currentColor');
-  p.setAttribute('stroke-width', '2');
-  p.setAttribute('stroke-linecap', 'round');
-  p.setAttribute('stroke-linejoin', 'round');
-  svg.append(p);
-  return svg;
-}
+/* ---------- Small helpers ---------- */
 
 function findLi(id) {
   return els.messages.querySelector(`.message[data-id="${id}"]`);
@@ -246,54 +171,6 @@ function updateTitle() {
   const remaining = room ? room.expiresAt - serverClock.now() : Infinity;
   if (me && remaining > 0 && remaining < URGENT_MS) base = `🔥 ${formatRemaining(remaining)} left · ${base}`;
   document.title = unseenWhileAway > 0 ? `(${unseenWhileAway}) ${base}` : base;
-}
-
-/**
- * Shows a toast. Urgent toasts stay until dismissed; the rest fade after a
- * few seconds. Each action button also dismisses the toast. Returns a
- * function that dismisses it.
- */
-function showToast({ title, text, tone = 'info', actions = [], sticky = tone === 'urgent' }) {
-  const toast = el('div', `toast ${tone}`);
-  // Read out through the announcement regions; urgent ones interrupt.
-  announce(text ? `${title}. ${text}` : title, { urgent: tone === 'urgent' });
-  const mark = el('span', 'toast-icon');
-  mark.setAttribute('aria-hidden', 'true');
-
-  const body = el('div', 'toast-body');
-  body.append(el('strong', '', title));
-  if (text) body.append(el('p', '', text));
-
-  const dismiss = () => {
-    toast.classList.add('leaving');
-    setTimeout(() => toast.remove(), 200);
-  };
-
-  if (actions.length) {
-    const row = el('div', 'toast-actions');
-    actions.forEach((action, i) => {
-      const button = el('button', i === 0 ? 'toast-action' : 'toast-action quiet', action.label);
-      button.type = 'button';
-      button.addEventListener('click', () => { action.onClick(); dismiss(); });
-      row.append(button);
-    });
-    body.append(row);
-  }
-
-  const close = el('button', 'toast-close', '×');
-  close.type = 'button';
-  close.setAttribute('aria-label', 'Dismiss');
-  close.addEventListener('click', dismiss);
-
-  toast.append(mark, body, close);
-  els.toasts.prepend(toast);
-  while (els.toasts.children.length > 3) els.toasts.lastElementChild.remove();
-  if (!sticky) setTimeout(dismiss, 7000);
-  return dismiss;
-}
-
-function toastError(title, text) {
-  showToast({ title, text });
 }
 
 /* ---------- The fuse ---------- */
@@ -345,23 +222,6 @@ function startCountdown() {
 
 /* ---------- Alerts for mentions and replies ---------- */
 
-/** A soft two-note ping, made on the fly so there's no sound file to load. */
-function playPing() {
-  if (!audio) return;
-  const now = audio.currentTime;
-  for (const [i, freq] of [880, 1320].entries()) {
-    const osc = audio.createOscillator();
-    const gain = audio.createGain();
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0, now + i * 0.12);
-    gain.gain.linearRampToValueAtTime(0.15, now + i * 0.12 + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.12 + 0.3);
-    osc.connect(gain).connect(audio.destination);
-    osc.start(now + i * 0.12);
-    osc.stop(now + i * 0.12 + 0.32);
-  }
-}
-
 const canNotify = 'Notification' in window && window.isSecureContext;
 
 /** Pings, and shows a desktop notification, when you're wanted while away. */
@@ -402,83 +262,6 @@ function offerTouchTip() {
 /** Dialogs people can close themselves (close button, backdrop, Escape). */
 const dialogs = () => [els.inviteDialog, els.endDialog, els.pollDialog, els.renameDialog, els.lightbox];
 
-// Open dialogs, innermost last, each with what had focus before it opened.
-const openLayers = [];
-const ANNOUNCERS = new Set(['announce', 'announce-urgent']);
-
-/**
- * Only the top dialog can be reached: everything else on the page is made
- * inert, so Tab can't wander behind it and screen readers don't read it.
- * The announcement regions stay live so they're still heard.
- */
-function updateInert() {
-  const top = openLayers.at(-1)?.dialog;
-  for (const child of document.body.children) {
-    if (child.tagName === 'SCRIPT' || ANNOUNCERS.has(child.id)) continue;
-    child.inert = Boolean(top) && child !== top;
-  }
-}
-
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-const isVisible = (node) => node && !node.closest('[hidden]');
-
-/** Shows a dialog on top of anything already open, and moves focus into it. */
-function openDialog(dialog, focusTarget = dialog.querySelector('[data-close]')) {
-  if (!openLayers.some((layer) => layer.dialog === dialog)) {
-    openLayers.push({ dialog, returnTo: document.activeElement });
-  }
-  dialog.hidden = false;
-  updateInert();
-  const target = isVisible(focusTarget) ? focusTarget : [...dialog.querySelectorAll(FOCUSABLE)].find(isVisible);
-  target?.focus();
-}
-
-/**
- * Hides a dialog and gives focus back to whatever had it before the dialog
- * opened, if that's still there, or else to the message box.
- */
-function closeDialog(dialog, { restoreFocus = true } = {}) {
-  dialog.hidden = true;
-  const index = openLayers.findIndex((layer) => layer.dialog === dialog);
-  if (index === -1) return;
-  const [{ returnTo }] = openLayers.splice(index, 1);
-  updateInert();
-  if (!restoreFocus) return;
-  if (returnTo?.isConnected && isVisible(returnTo) && !returnTo.disabled && !returnTo.closest('[inert]')) {
-    returnTo.focus();
-  } else if (openLayers.length) {
-    [...openLayers.at(-1).dialog.querySelectorAll(FOCUSABLE)].find(isVisible)?.focus();
-  } else if (!els.input.disabled) {
-    els.input.focus();
-  }
-}
-
-function closeAllDialogs() {
-  for (const { dialog } of [...openLayers]) closeDialog(dialog, { restoreFocus: false });
-}
-
-/* ---------- Screen reader announcements ---------- */
-
-/**
- * Reads a short line out to screen readers. Only new messages and room
- * events go through here; reaction counts, poll tallies and typing are left
- * on the page without being announced, so they don't drown out the chat.
- */
-function announce(text, { urgent = false } = {}) {
-  if (!text) return;
-  const region = urgent ? els.announceUrgent : els.announce;
-  region.append(el('p', '', text));
-  while (region.children.length > 5) region.firstElementChild.remove();
-}
-
-/** How a new message is read out. */
-function spokenMessage(message) {
-  if (message.poll) return `${message.name} started a poll: ${message.poll.question}`;
-  const who = message.replyTo ? `${message.name}, replying to ${message.replyTo.name}` : message.name;
-  if (message.imageUrl) return `${who} sent a photo${message.text ? `: ${message.text}` : ''}`;
-  return `${who}: ${message.text}`;
-}
-
 function showGone(title, text) {
   if (title) els.goneTitle.textContent = title;
   if (text) els.goneText.textContent = text;
@@ -496,19 +279,13 @@ function showGone(title, text) {
 
 /* ---------- Recent rooms (this browser only) ---------- */
 
-function recentRooms() {
-  try { return JSON.parse(storage.get('recentRooms')) || []; } catch { return []; }
-}
-
+/** Puts this room at the top of the home page's "Your rooms". */
 function rememberRoom() {
-  if (!room) return;
-  const entry = { id: room.id, name: room.name, opensAt: room.opensAt, expiresAt: room.expiresAt };
-  const list = [entry, ...recentRooms().filter((r) => r.id !== room.id)].slice(0, 8);
-  storage.set('recentRooms', JSON.stringify(list));
+  if (room) addToRecentRooms(room);
 }
 
 function forgetRecentRoom() {
-  storage.set('recentRooms', JSON.stringify(recentRooms().filter((r) => r.id !== roomId)));
+  forgetRoom(roomId);
 }
 
 /* ---------- Composer state ---------- */
@@ -678,7 +455,6 @@ function includesMe(people) {
   return Boolean(myMemberId) && people.some((person) => person.id === myMemberId);
 }
 
-const namesOf = (people) => people.map((person) => person.name).join(', ');
 
 function renderPoll(bubble, message) {
   const { question, options } = message.poll;
@@ -966,79 +742,15 @@ function renderTyping() {
 
 /* ---------- Saving a copy ---------- */
 
-function transcript() {
-  const lines = [`${room.name} · Pop-up Chat`, `Saved ${new Date().toLocaleString()}`, ''];
-  for (const m of messageLog.values()) {
-    const reply = m.replyTo ? ` (replying to ${m.replyTo.name})` : '';
-    let body = m.text || '';
-    if (m.imageUrl || m.imageRemoved) body = `[photo]${body ? ` ${body}` : ''}`;
-    if (m.poll) {
-      const results = m.poll.options.map((o) => `\n    - ${o.text}: ${o.votes.length}${o.votes.length ? ` (${namesOf(o.votes)})` : ''}`);
-      body = `Poll: ${m.poll.question}${results.join('')}`;
-    }
-    // Indent the extra lines of a multi-line message so they sit under it.
-    body = body.replace(/\n(?! {4}-)/g, '\n    ');
-    lines.push(`[${formatTime(m.time)}] ${m.name}${reply}: ${body}${m.editedAt ? ' (edited)' : ''}`);
-  }
-  return `${lines.join('\n')}\n`;
-}
-
 function saveTranscript() {
   if (!room || messageLog.size === 0) {
     toastError('Nothing to save yet', 'Once there are messages, you can save a copy here.');
     return;
   }
-  const slug = room.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'chat';
-  const url = URL.createObjectURL(new Blob([transcript()], { type: 'text/plain;charset=utf-8' }));
-  const link = el('a');
-  link.href = url;
-  link.download = `${slug}-${new Date().toISOString().slice(0, 10)}.txt`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadText(transcriptFileName(room.name), transcript(room.name, messageLog.values()));
 }
 
 /* ---------- Photos ---------- */
-
-function readAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error('Could not read that file.'));
-    reader.readAsDataURL(file);
-  });
-}
-
-/** Shrinks a photo so it's quick to send. Small GIFs stay as they are to keep their animation. */
-async function prepareImage(file) {
-  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) throw new Error('Choose a PNG, JPEG, WebP or GIF image.');
-  if (file.type === 'image/gif') {
-    const url = await readAsDataUrl(file);
-    if (url.length > MAX_IMAGE_LENGTH) throw new Error('That GIF is too big. Keep it under about 1.4 MB.');
-    return url;
-  }
-  const bitmap = await createImageBitmap(file);
-  let scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(bitmap.width, bitmap.height));
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    let url = canvas.toDataURL('image/webp', 0.82);
-    if (!url.startsWith('data:image/webp')) {
-      // No WebP encoder (older Safari): JPEG on white, since JPEG has no transparency.
-      ctx.globalCompositeOperation = 'destination-over';
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      url = canvas.toDataURL('image/jpeg', 0.82);
-    }
-    if (url.length <= MAX_IMAGE_LENGTH) return url;
-    scale *= 0.75;
-  }
-  throw new Error('That image is too large to share.');
-}
 
 async function attachImage(file) {
   if (!file || els.attach.disabled) return;
@@ -1324,7 +1036,7 @@ els.nameForm.addEventListener('submit', async (event) => {
   els.nameError.hidden = true;
   passcode = els.passcodeInput.value;
   // Audio can only start after a click, so this is the moment to set it up.
-  try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); } catch { /* no sound */ }
+  enableSound();
   const result = await join(els.nameInput.value.trim());
   if (result.error) {
     if (result.notOpen) {
@@ -1701,7 +1413,7 @@ for (const dialog of dialogs()) {
 }
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  const top = openLayers.at(-1)?.dialog;
+  const top = topDialog();
   if (top && dialogs().includes(top)) {
     closeDialog(top);
     return;
