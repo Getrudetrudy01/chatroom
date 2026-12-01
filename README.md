@@ -25,13 +25,13 @@ Chat rooms with a fuse. Start a room, share the link, and when time runs out the
 
 ## Running it
 
-Requires Node.js 18 or newer.
+Requires Node.js 20 or newer.
 
 ```bash
 npm install
 npm start      # http://localhost:3000
 npm run dev    # restarts on file changes
-npm test       # 51 tests
+npm test       # 52 tests, also run on every push by GitHub Actions
 ```
 
 | Variable | Default | Purpose |
@@ -46,7 +46,7 @@ npm test       # 51 tests
 
 The app needs a server that keeps WebSocket connections open, and must run as **one instance**, because rooms live in that process's memory.
 
-**Render** (where the live site runs): [render.yaml](render.yaml) is a Blueprint for one free web service. In the Render dashboard choose **New → Blueprint** and pick this repository; it sets `TRUST_PROXY=3` and `CLIENT_IP_HEADER=cf-connecting-ip` for Render's proxies. The free plan sleeps after 15 quiet minutes and has no disk, so rooms are cleared when it sleeps or redeploys.
+**Render** (where the live site runs): [render.yaml](render.yaml) is a Blueprint for one free web service. In the Render dashboard choose **New → Blueprint** and pick this repository; it sets `TRUST_PROXY=3` and `CLIENT_IP_HEADER=cf-connecting-ip` for Render's proxies. The free plan sleeps after 15 quiet minutes, which would clear every room, so a [GitHub Actions job](.github/workflows/keep-awake.yml) visits the site every 5 minutes to keep it awake (and emails the owner if it's down). There's no disk on the free plan, so redeploys still clear rooms.
 
 **Elsewhere:** a [Dockerfile](Dockerfile) is included (mount a volume at `/data` to keep rooms across restarts), and [fly.toml](fly.toml) works for Fly.io. Serve the app over HTTPS: browsers only allow notifications and the copy button on secure pages.
 
@@ -54,6 +54,7 @@ The app needs a server that keeps WebSocket connections open, and must run as **
 
 - **Nothing is kept.** Rooms, messages and photos live only in memory and are deleted when the room burns out. During a normal restart, rooms are written to `SNAPSHOT_FILE` and the file is deleted as soon as they're loaded again; a crash simply loses them.
 - **No third-party requests.** Fonts are served by the app. The only exception is link-preview images, which load from the linked site.
+- **Content-Security-Policy:** pages may only run the site's own scripts and styles, so injected markup wouldn't run. Room links aren't passed on to other sites (`Referrer-Policy: no-referrer`).
 - **Passcodes** are stored only as a hash. Photos load from private links that only people in the room are given.
 - **Link previews** can't be used to reach internal services: the server refuses private and local addresses, checks every redirect, and caps each fetch at 4 seconds and 512 KB.
 - **Abuse limits:**

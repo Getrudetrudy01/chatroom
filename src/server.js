@@ -42,6 +42,31 @@ const LIMITS = {
   typing: { count: 10, windowMs: 5 * 1000 }, // typing signals per connection
 };
 
+/**
+ * Sent with every response. The Content-Security-Policy only lets pages run
+ * this site's own scripts and styles, so even if a bug let someone inject
+ * markup into a message, the browser wouldn't run it. Images may also come
+ * from https sites (link previews) and data: URLs (a photo you're about to send).
+ */
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data: https:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; '),
+  // Room links are secret-ish, so don't pass them to other sites in the Referer header.
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+};
+
 /** "3 minutes" style wording for a wait. */
 function waitFor(ms) {
   const minutes = Math.max(1, Math.ceil(ms / MINUTE));
@@ -69,6 +94,10 @@ function createChatServer({
   const app = express();
   app.disable('x-powered-by');
   if (trustProxy) app.set('trust proxy', trustProxy);
+  app.use((_req, res, next) => {
+    res.set(SECURITY_HEADERS);
+    next();
+  });
   app.use(express.json({ limit: '4kb' }));
 
   const limit = { ...LIMITS, ...limits };

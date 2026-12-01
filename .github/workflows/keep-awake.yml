@@ -1,0 +1,31 @@
+name: Keep the site awake
+
+# Render's free plan puts the site to sleep after 15 minutes without visitors,
+# and sleeping clears every room (they live in memory). Visiting the health
+# check every few minutes keeps it awake, so rooms last their full time.
+# A failed visit fails this run, and GitHub emails the repo owner: a basic
+# "the site is down" alert.
+#
+# GitHub may run scheduled jobs late at busy times, and pauses them after
+# 60 days with no activity in the repo (it emails first; re-enable under
+# Actions). Run it by hand from the Actions tab with "Run workflow".
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-awake
+  cancel-in-progress: true
+
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Visit the health check
+        # A sleeping site takes about a minute to wake, so allow for that.
+        run: curl --fail --silent --show-error --retry 3 --retry-delay 10 --max-time 120 https://chat-with-a-fuse.onrender.com/healthz

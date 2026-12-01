@@ -287,6 +287,14 @@ button:disabled { opacity: 0.45; cursor: default; }
   transition: border-color 0.15s, color 0.15s, background-color 0.15s;
 }
 
+/* Each lifetime gets a little fuse sized to how long it lasts. Set here rather
+   than inline in the HTML, so the Content-Security-Policy can forbid inline styles. */
+.lifetime input[value="1"] + span { --len: 0.12; }
+.lifetime input[value="3"] + span { --len: 0.25; }
+.lifetime input[value="6"] + span { --len: 0.42; }
+.lifetime input[value="12"] + span { --len: 0.66; }
+.lifetime input[value="24"] + span { --len: 1; }
+
 .lifetime span::after {
   content: "";
   height: 3px;

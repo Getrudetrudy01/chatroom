@@ -518,3 +518,23 @@ test('room info carries the server clock so browsers can correct theirs', async 
   await emit(socket, 'extend');
   assert.equal((await update).serverNow, now);
 });
+
+test('every response carries the security headers', async (t) => {
+  const server = await startServer();
+  t.after(server.stop);
+  const { body: room } = await createRoom(server.url);
+  for (const path of ['/', `/r/${room.id}`, '/room.js', `/api/rooms/${room.id}`, '/healthz']) {
+    const res = await fetch(`${server.url}${path}`);
+    const csp = res.headers.get('content-security-policy');
+    assert.match(csp, /script-src 'self'(;|$)/, `${path}: only this site's scripts`);
+    assert.match(csp, /style-src 'self'(;|$)/, `${path}: no inline styles`);
+    assert.match(csp, /frame-ancestors 'none'/, `${path}: can't be framed`);
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer', path);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff', path);
+  }
+  // The pages themselves don't rely on anything the policy forbids.
+  for (const page of ['/', `/r/${room.id}`]) {
+    const html = await (await fetch(`${server.url}${page}`)).text();
+    assert.doesNotMatch(html, /<script>|<style|style="|\son[a-z]+=/i, `${page} has no inline scripts, styles or handlers`);
+  }
+});
