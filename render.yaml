@@ -3,7 +3,7 @@
 # room (they live in memory and there is no persistent disk on the free plan).
 services:
   - type: web
-    name: popup-chat-getrude
+    name: chat-with-a-fuse
     runtime: node
     plan: free
     region: frankfurt

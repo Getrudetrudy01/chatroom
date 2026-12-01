@@ -2,7 +2,7 @@
 
 Chat rooms with a fuse. Start a room for anything, share the link, and let it burn out when you're done. No accounts, nothing kept.
 
-**[Try it live →](https://popup-chat-getrude.onrender.com)** Click **Try a demo room** to land in a conversation that's already going. It runs on a free plan, so the first visit after a quiet spell can take about a minute to wake up.
+**[Try it live →](https://chat-with-a-fuse.onrender.com)** Click **Try a demo room** to land in a conversation that's already going. It runs on a free plan, so the first visit after a quiet spell can take about a minute to wake up.
 
 ![The last seconds of a room: the fuse burns out while people chat, then the room vanishes](docs/fuse.gif)
 
@@ -77,7 +77,7 @@ What this doesn't cover:
 
 The app needs a server that keeps WebSocket connections open, so serverless hosts aren't a good fit. Render, Fly.io and Railway all work. Run a **single instance**, because rooms live in that one process's memory.
 
-### Render (live at https://popup-chat-getrude.onrender.com)
+### Render (live at https://chat-with-a-fuse.onrender.com)
 
 [render.yaml](render.yaml) is a Render Blueprint for one free web service in Frankfurt. In the Render dashboard choose **New → Blueprint**, pick this repository, and Render deploys every push to `main`.
 

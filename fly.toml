@@ -1,9 +1,9 @@
-# fly.toml app configuration file for popup-chat-getrude
+# fly.toml app configuration file for chat-with-a-fuse
 #
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 #
 
-app = 'popup-chat-getrude'
+app = 'chat-with-a-fuse'
 primary_region = 'fra'
 kill_signal = 'SIGINT'
 kill_timeout = '10s'
