@@ -390,6 +390,13 @@ function offerNotifications() {
   });
 }
 
+/** Touch screens have no hover, so say once that tapping a message shows its actions. */
+function offerTouchTip() {
+  if (enterSends() || storage.get('tapTipShown')) return;
+  storage.set('tapTipShown', '1');
+  showToast({ title: 'Tip: tap a message', text: 'Tap any message to reply to it, react, or edit your own.' });
+}
+
 /* ---------- Dialogs ---------- */
 
 /** Dialogs people can close themselves (close button, backdrop, Escape). */
@@ -529,7 +536,12 @@ function updateComposer() {
   for (const control of [els.input, els.sendButton, els.attach, els.newPoll, els.ttl]) control.disabled = !enabled;
   els.mutedBanner.hidden = !muted || closing;
   const narrow = window.matchMedia('(max-width: 480px)').matches;
-  els.input.placeholder = muted ? 'The host has muted you' : narrow ? 'Message' : 'Message · @name to mention';
+  const vanishes = ttl === 60 ? '1 minute' : '1 hour';
+  if (muted) els.input.placeholder = 'The host has muted you';
+  // While the timer is on, say so where people type, not only on the small button.
+  else if (ttl) els.input.placeholder = narrow ? `Disappears after ${vanishes}` : `Message · disappears after ${vanishes}`;
+  else els.input.placeholder = narrow ? 'Message' : 'Message · @name to mention';
+  els.composer.classList.toggle('ephemeral', ttl > 0 && enabled);
   $('composer-hint').textContent = enterSends()
     ? 'Enter sends. Shift+Enter adds a new line.'
     : 'Use the send button to send. Enter adds a new line.';
@@ -579,6 +591,7 @@ function setTtl(next) {
   els.ttlLabel.textContent = ttl === 0 ? '' : ttl === 60 ? '1m' : '1h';
   els.ttl.classList.toggle('on', ttl > 0);
   els.ttl.setAttribute('aria-label', `Disappearing messages: ${ttl === 0 ? 'off' : ttl === 60 ? 'after 1 minute' : 'after 1 hour'}`);
+  updateComposer();
 }
 
 /* ---------- Messages ---------- */
@@ -593,17 +606,32 @@ function appendWithMentions(parent, text) {
   for (const part of text.split(/(@[A-Za-z0-9_.-]+)/)) {
     if (!part) continue;
     if (/^@[A-Za-z0-9_.-]+$/.test(part)) {
-      const span = el('span', 'mention', part);
-      if (me && part.slice(1).toLowerCase() === me.toLowerCase()) {
+      const [name, rest] = splitMention(part.slice(1));
+      const span = el('span', 'mention', `@${name}`);
+      if (me && name.toLowerCase() === me.toLowerCase()) {
         span.classList.add('me');
         mentionsMe = true;
       }
       parent.appendChild(span);
+      if (rest) parent.appendChild(document.createTextNode(rest));
     } else {
       parent.appendChild(document.createTextNode(part));
     }
   }
   return mentionsMe;
+}
+
+/**
+ * Nicknames may contain dots and dashes, so "@jonah." could be the name
+ * "jonah." or "jonah" at the end of a sentence. Keep the trailing dots and
+ * dashes only when that full name is someone here; otherwise they're
+ * punctuation. Returns [name, trailing punctuation].
+ */
+function splitMention(token) {
+  const known = (name) => [me, ...members.map((m) => m.name)].some((n) => n && n.toLowerCase() === name.toLowerCase());
+  const trimmed = token.replace(/[.-]+$/, '');
+  if (!trimmed || trimmed === token || known(token)) return [token, ''];
+  return [trimmed, token.slice(trimmed.length)];
 }
 
 /** Fills the bubble: photo, text or poll, plus the "edited" mark and message fuse. */
@@ -1317,6 +1345,7 @@ els.nameForm.addEventListener('submit', async (event) => {
   renderHistory(result.history);
   els.input.focus();
   offerNotifications();
+  offerTouchTip();
 });
 
 /* ---------- Composer ---------- */
@@ -1630,7 +1659,8 @@ els.copyLink.addEventListener('click', async () => {
   } catch {
     // Clipboard blocked: select the link so it can be copied by hand.
     els.inviteUrl.select();
-    els.copyLabel.textContent = 'Press Ctrl+C';
+    const mac = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform ?? navigator.platform ?? '');
+    els.copyLabel.textContent = mac ? 'Press ⌘C' : 'Press Ctrl+C';
   }
   setTimeout(() => { els.copyLabel.textContent = 'Copy'; }, 2000);
 });

@@ -789,7 +789,8 @@ button:disabled { opacity: 0.45; cursor: default; }
   background: var(--paper);
   box-shadow: var(--shadow), 0 16px 40px -16px rgb(23 26 44 / 0.35);
   pointer-events: auto;
-  animation: toast-in 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  /* No overshoot: a toast that briefly grows past its box makes the page scroll sideways. */
+  animation: toast-in 0.25s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
 .toast.leaving { opacity: 0; transform: translateX(16px); transition: opacity 0.2s, transform 0.2s; }
@@ -1091,6 +1092,10 @@ button:disabled { opacity: 0.45; cursor: default; }
   line-height: 1.4;
 }
 .ttl-label:empty { display: none; }
+
+/* Disappearing messages are on: a dashed, ember border, like a fuse. */
+.composer.ephemeral,
+.composer.ephemeral:focus-within { border-style: dashed; border-color: var(--ember); }
 
 .muted-banner {
   margin: 0 max(12px, calc((100% - 836px) / 2)) 6px;
