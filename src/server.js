@@ -137,7 +137,12 @@ function createChatServer({
       return res.status(429).json({ error: `You've started a lot of rooms. Try again in ${waitFor(wait)}.` });
     }
     const room = state.createRoom({ name, lifetimeHours, passcode, opensAt });
-    if (!room) return res.status(503).json({ error: 'Too many open rooms right now. Try again later.' });
+    if (!room) {
+      const error = opensAt > state.now()
+        ? 'Too many rooms are scheduled right now. Start yours now, or try again later.'
+        : 'Too many open rooms right now. Try again later.';
+      return res.status(503).json({ error });
+    }
     res.status(201).json({ ...roomInfo(room, state.now()), hostKey: room.hostKey });
   });
 

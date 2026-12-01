@@ -11,7 +11,7 @@ Chat rooms with a fuse. Start a room for anything, share the link, and let it bu
 | ![Home page: "Chat rooms with a fuse."](docs/home.png) | ![A room with a reply, a poll, a disappearing message and a welcome](docs/room.png) |
 | ![The same room in dark mode](docs/room-dark.png) | <img src="docs/mobile.png" alt="The room on a phone" width="260"> |
 
-**Under the hood:** Node.js, Express and Socket.IO with plain HTML, CSS and JavaScript (no framework). No database: rooms live in memory and survive restarts through a snapshot that is deleted as soon as it's loaded. Link previews are protected against server-side request forgery. 50 automated tests.
+**Under the hood:** Node.js, Express and Socket.IO with plain HTML, CSS and JavaScript (no framework). No database: rooms live in memory and survive restarts through a snapshot that is deleted as soon as it's loaded. Link previews are protected against server-side request forgery. 51 automated tests.
 
 ## Features
 
@@ -111,7 +111,7 @@ docker run -p 3000:3000 -v popup-data:/data -e TRUST_PROXY=1 popup-chat
 
 - **Link previews** are fetched by the server. To stop the server being used to reach internal services, it refuses loopback, private, link-local and other non-public addresses. It checks every DNS answer and every redirect, and only uses ports 80 and 443. It also caps each fetch at 4 seconds and 512 KB. Preview images are https only and load with `no-referrer`. They load from the linked site, so that site can see the viewer's IP address.
 - **Photos** must be PNG, JPEG, WebP or GIF data URLs of up to about 1.5 MB. Each room keeps at most about 9 MB of photos, dropping the oldest first, and there's an overall cap across all rooms.
-- **Abuse limits:** each person can do 10 things per 10 seconds (messages, reactions, votes and so on). Each visitor can start 10 rooms an hour and gets 5 wrong passcodes per room every 15 minutes (reconnecting doesn't reset this). Typing signals and away/back updates are throttled too. Limits are per visitor address, so set `TRUST_PROXY` (or `CLIENT_IP_HEADER`) correctly behind a load balancer or CDN.
+- **Abuse limits:** each person can do 10 things per 10 seconds (messages, reactions, votes and so on). Each visitor can start 10 rooms an hour; at most 500 rooms can be open and 100 scheduled at once, counted separately so rooms booked ahead can't crowd out rooms people want now. Each visitor gets 5 wrong passcodes per room every 15 minutes (reconnecting doesn't reset this). Typing signals and away/back updates are throttled too. Limits are per visitor address, so set `TRUST_PROXY` (or `CLIENT_IP_HEADER`) correctly behind a load balancer or CDN.
 - **Host key:** a random secret given only to the room's creator and kept in their browser's storage. Clearing site data means they can no longer moderate or end the room.
 - **No third-party requests:** fonts are served by the app itself (`public/fonts`, SIL Open Font License), so opening a page doesn't send visitors' addresses to Google or anyone else. The one exception is link-preview images, which load from the linked site.
 

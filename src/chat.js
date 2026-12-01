@@ -12,7 +12,8 @@ const MAX_SCHEDULE_AHEAD = 7 * DAY;
 const REACTIONS = ['👍', '😂', '❤️', '🎉', '😮'];
 const MESSAGE_TTL_SECONDS = [60, 60 * 60];
 const HISTORY_LIMIT = 200;
-const MAX_ROOMS = 500;
+const MAX_ROOMS = 500; // open at once
+const MAX_SCHEDULED_ROOMS = 100; // booked to open later, counted separately
 const MAX_MESSAGE_LENGTH = 1000;
 const MAX_MESSAGE_LINES = 30;
 const MAX_ROOM_NAME_LENGTH = 60;
@@ -154,11 +155,13 @@ class ChatState {
   constructor({
     historyLimit = HISTORY_LIMIT,
     maxRooms = MAX_ROOMS,
+    maxScheduled = MAX_SCHEDULED_ROOMS,
     imageBudget = TOTAL_IMAGE_BUDGET,
     now = Date.now,
   } = {}) {
     this.historyLimit = historyLimit;
     this.maxRooms = maxRooms;
+    this.maxScheduled = maxScheduled;
     this.now = now;
     this.rooms = new Map();
     this.nextMessageId = 1;
@@ -166,15 +169,29 @@ class ChatState {
     this.imageBudget = imageBudget;
   }
 
+  /** How many rooms are open now, and how many are scheduled to open later. */
+  roomCounts() {
+    const now = this.now();
+    let scheduled = 0;
+    for (const room of this.rooms.values()) if (room.opensAt > now) scheduled += 1;
+    return { open: this.rooms.size - scheduled, scheduled };
+  }
+
+  /**
+   * Creates a room, or returns null when the cap for its kind is reached.
+   * Open rooms and scheduled rooms have separate caps, so rooms booked days
+   * ahead can't use up the slots people need for rooms they want right now.
+   */
   createRoom({ name, lifetimeHours, passcode = '', opensAt = null }) {
-    if (this.rooms.size >= this.maxRooms) return null;
+    const createdAt = this.now();
+    // Anything not in the future opens right away, on this clock.
+    if (!opensAt || opensAt < createdAt) opensAt = createdAt;
+    const counts = this.roomCounts();
+    if (opensAt > createdAt ? counts.scheduled >= this.maxScheduled : counts.open >= this.maxRooms) return null;
     let id;
     do {
       id = crypto.randomBytes(6).toString('base64url');
     } while (this.rooms.has(id));
-    const createdAt = this.now();
-    // Anything not in the future opens right away, on this clock.
-    if (!opensAt || opensAt < createdAt) opensAt = createdAt;
     const room = {
       id,
       name,

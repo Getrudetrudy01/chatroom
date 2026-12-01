@@ -70,6 +70,30 @@ test('room creation is capped', () => {
   assert.equal(state.createRoom({ name: 'b', lifetimeHours: 1 }), null);
 });
 
+test('scheduled rooms have their own cap and leave open slots free', () => {
+  let now = 1_000_000;
+  const HOUR = 60 * 60 * 1000;
+  const state = new ChatState({ maxRooms: 2, maxScheduled: 2, now: () => now });
+
+  // Booking rooms days ahead fills only the scheduled slots...
+  assert.ok(state.createRoom({ name: 'later 1', lifetimeHours: 1, opensAt: now + 48 * HOUR }));
+  assert.ok(state.createRoom({ name: 'later 2', lifetimeHours: 1, opensAt: now + 72 * HOUR }));
+  assert.equal(state.createRoom({ name: 'later 3', lifetimeHours: 1, opensAt: now + HOUR }), null);
+  assert.deepEqual(state.roomCounts(), { open: 0, scheduled: 2 });
+
+  // ...so rooms people want right now can still be made.
+  assert.ok(state.createRoom({ name: 'now 1', lifetimeHours: 6 }));
+  assert.ok(state.createRoom({ name: 'now 2', lifetimeHours: 6 }));
+  assert.equal(state.createRoom({ name: 'now 3', lifetimeHours: 6 }), null);
+
+  // Once a scheduled room opens it counts as open, freeing its scheduled slot.
+  // (At 48.5 hours "later 1" is half way through its hour; the 6-hour rooms are gone.)
+  now += 48.5 * HOUR;
+  state.sweepExpired();
+  assert.deepEqual(state.roomCounts(), { open: 1, scheduled: 1 });
+  assert.ok(state.createRoom({ name: 'later 4', lifetimeHours: 1, opensAt: now + HOUR }));
+});
+
 test('nicknames are unique per room, ignoring case', () => {
   const state = new ChatState();
   const room = state.createRoom({ name: 'x', lifetimeHours: 1 });
