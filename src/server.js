@@ -155,6 +155,21 @@ function createChatServer({
     res.type('image/svg+xml').set('Cache-Control', 'private, max-age=3600').send(svg);
   });
 
+  // Photos load from their own link instead of riding along with every
+  // message list. The link's token is only ever sent to people in the room.
+  app.get('/api/rooms/:id/images/:messageId/:token', (req, res) => {
+    const photo = state.imageFor(req.params.id, Number(req.params.messageId), req.params.token);
+    if (!photo) return res.status(404).end();
+    res.set({
+      'Content-Type': photo.type,
+      // A link always shows the same photo, so browsers may keep it; private
+      // keeps shared caches from storing it.
+      'Cache-Control': 'private, max-age=86400, immutable',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': 'inline',
+    }).send(photo.data);
+  });
+
   app.get('/r/:id', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'room.html')));
   app.use(express.static(PUBLIC_DIR));
 

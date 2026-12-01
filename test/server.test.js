@@ -314,9 +314,33 @@ test('images and disappearing messages go out to the room', async (t) => {
   const image = `data:image/jpeg;base64,${'B'.repeat(500)}`;
   await emit(socket, 'message', { image, ttl: 60 });
   const message = await received;
-  assert.equal(message.image, image);
   assert.ok(message.expiresAt - message.time === 60_000);
   assert.match((await emit(socket, 'message', { text: 'x', ttl: 5 })).error, /1 minute or 1 hour/);
+
+  // The photo travels as a link, not inside the message.
+  assert.equal(message.image, undefined);
+  assert.equal(message.imageToken, undefined);
+  assert.match(message.imageUrl, new RegExp(`^/api/rooms/${room.id}/images/${message.id}/[\\w-]{16}$`));
+  const photo = await fetch(`${server.url}${message.imageUrl}`);
+  assert.equal(photo.status, 200);
+  assert.equal(photo.headers.get('content-type'), 'image/jpeg');
+  assert.match(photo.headers.get('cache-control'), /private/);
+  assert.deepEqual(Buffer.from(await photo.arrayBuffer()), Buffer.from('B'.repeat(500), 'base64'));
+
+  // Knowing the room and message isn't enough: the token must match.
+  const guessed = message.imageUrl.replace(/[\w-]{16}$/, 'A'.repeat(16));
+  assert.equal((await fetch(`${server.url}${guessed}`)).status, 404);
+
+  // People joining later get the link too, and no photo data.
+  const late = await server.client();
+  const joined = await emit(late, 'join', { roomId: room.id, name: 'late' });
+  const inHistory = joined.history.find((m) => m.id === message.id);
+  assert.equal(inHistory.imageUrl, message.imageUrl);
+  assert.ok(!JSON.stringify(joined.history).includes('base64'), 'no photo data in the history');
+
+  // A deleted photo stops loading.
+  await emit(socket, 'delete', { id: message.id });
+  assert.equal((await fetch(`${server.url}${message.imageUrl}`)).status, 404);
 });
 
 test('links get a preview pushed after the message', async (t) => {

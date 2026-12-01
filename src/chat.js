@@ -26,6 +26,7 @@ const MAX_IMAGE_LENGTH = 2_000_000; // characters of data URL, about 1.5 MB of i
 const ROOM_IMAGE_BUDGET = 12_000_000;
 const TOTAL_IMAGE_BUDGET = 200_000_000;
 const IMAGE_PATTERN = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
+const IMAGE_PATTERN_PARTS = /^data:image\/(png|jpeg|webp|gif);base64,(.*)$/;
 
 /**
  * Validates a nickname. Nicknames have no spaces so that @mentions are
@@ -309,11 +310,35 @@ class ChatState {
     };
   }
 
-  /** A message as sent to browsers, with reactions and votes named. */
+  /**
+   * A message as sent to browsers, with reactions and votes named. Photos are
+   * sent as a link (imageUrl) rather than inline, so joining or reconnecting
+   * doesn't re-send every photo in the room. The link carries a random token
+   * that only people in the room are given.
+   */
   messageView(roomId, message) {
-    const view = { ...message, reactions: this.reactionsView(roomId, message) };
+    const { image, imageToken, ...rest } = message;
+    const view = { ...rest, reactions: this.reactionsView(roomId, message) };
+    if (image) {
+      // Rooms restored from older snapshots have photos without tokens yet.
+      if (!imageToken) message.imageToken = crypto.randomBytes(12).toString('base64url');
+      view.imageUrl = `/api/rooms/${encodeURIComponent(roomId)}/images/${message.id}/${message.imageToken}`;
+    }
     if (message.poll) view.poll = this.pollView(roomId, message);
     return view;
+  }
+
+  /**
+   * The photo for an image link, as { type, data } with the bytes decoded,
+   * or null when the room, message, photo or token doesn't match.
+   */
+  imageFor(roomId, messageId, token) {
+    if (!this.getRoom(roomId)) return null;
+    const message = this.findMessage(roomId, messageId);
+    if (!message?.image || !message.imageToken || typeof token !== 'string') return null;
+    if (!sameSecret(token, message.imageToken)) return null;
+    const [, type, base64] = message.image.match(IMAGE_PATTERN_PARTS);
+    return { type: `image/${type}`, data: Buffer.from(base64, 'base64') };
   }
 
   /** Finds who holds a nickname (ignoring case): { socketId, clientId } or null. */
@@ -452,6 +477,7 @@ class ChatState {
     room.imageBytes -= message.image.length;
     this.imageBytes -= message.image.length;
     message.image = null;
+    delete message.imageToken;
     message.imageRemoved = true;
   }
 
@@ -477,6 +503,7 @@ class ChatState {
         this.forgetImage(room, old);
       }
       message.image = image;
+      message.imageToken = crypto.randomBytes(12).toString('base64url');
       room.imageBytes += image.length;
       this.imageBytes += image.length;
     }

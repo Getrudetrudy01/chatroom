@@ -373,7 +373,7 @@ function alertIfForMe(message, li) {
   playPing();
   if (canNotify && Notification.permission === 'granted') {
     const note = new Notification(repliedTo && !mentioned ? `${message.name} replied to you` : `${message.name} mentioned you`, {
-      body: message.text || (message.image ? 'Sent a photo' : ''),
+      body: message.text || (message.imageUrl ? 'Sent a photo' : ''),
       tag: `room:${roomId}`,
     });
     note.onclick = () => { window.focus(); note.close(); };
@@ -475,7 +475,7 @@ function announce(text, { urgent = false } = {}) {
 function spokenMessage(message) {
   if (message.poll) return `${message.name} started a poll: ${message.poll.question}`;
   const who = message.replyTo ? `${message.name}, replying to ${message.replyTo.name}` : message.name;
-  if (message.image) return `${who} sent a photo${message.text ? `: ${message.text}` : ''}`;
+  if (message.imageUrl) return `${who} sent a photo${message.text ? `: ${message.text}` : ''}`;
   return `${who}: ${message.text}`;
 }
 
@@ -559,7 +559,7 @@ function setMuted(value) {
 
 function excerptOf(message) {
   if (message.poll) return `📊 ${message.poll.question}`;
-  if (message.image || message.imageRemoved) return `📷 ${message.text || 'Photo'}`;
+  if (message.imageUrl || message.imageRemoved) return `📷 ${message.text || 'Photo'}`;
   return message.text;
 }
 
@@ -639,14 +639,14 @@ function renderBubble(li, message) {
   const bubble = li.querySelector('.bubble');
   bubble.replaceChildren();
   bubble.classList.toggle('poll-card', Boolean(message.poll));
-  bubble.classList.toggle('has-photo', Boolean(message.image));
+  bubble.classList.toggle('has-photo', Boolean(message.imageUrl));
 
   if (message.poll) {
     renderPoll(bubble, message);
   } else {
-    if (message.image) {
+    if (message.imageUrl) {
       const img = el('img', 'photo');
-      img.src = message.image;
+      img.src = message.imageUrl;
       img.alt = message.text ? `Photo: ${message.text}` : `Photo from ${message.name}`;
       img.loading = 'lazy';
       bubble.append(img);
@@ -971,7 +971,7 @@ function transcript() {
   for (const m of messageLog.values()) {
     const reply = m.replyTo ? ` (replying to ${m.replyTo.name})` : '';
     let body = m.text || '';
-    if (m.image || m.imageRemoved) body = `[photo]${body ? ` ${body}` : ''}`;
+    if (m.imageUrl || m.imageRemoved) body = `[photo]${body ? ` ${body}` : ''}`;
     if (m.poll) {
       const results = m.poll.options.map((o) => `\n    - ${o.text}: ${o.votes.length}${o.votes.length ? ` (${namesOf(o.votes)})` : ''}`);
       body = `Poll: ${m.poll.question}${results.join('')}`;
